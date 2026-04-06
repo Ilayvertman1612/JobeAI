@@ -357,16 +357,16 @@ def _empty_state_html() -> str:
             border:1px solid {BORDER};border-radius:14px;">
     <p style="font-size:40px;margin:0 0 14px;">🔍</p>
     <p style="font-size:20px;font-weight:700;color:{TEXT_PRIMARY};margin:0 0 8px;">
-        No matches found</p>
+        No matches — try a broader search</p>
     <p style="font-size:14px;color:{TEXT_MUTED};margin:0 0 20px;">
-        Try fewer keywords, remove filters, or run the pipeline to collect more data.</p>
+        Remove filters or simplify your keywords. Not sure what to search? Try the skills the market is actually hiring for.</p>
     <p style="font-size:13px;color:{TEXT_MUTED};">
         Example searches: &nbsp;
         <code style="background:{CARD};border:1px solid {BORDER};border-radius:4px;
-                     padding:2px 8px;color:{TEXT_SECONDARY};">Python senior $120k</code>
+                     padding:2px 8px;color:{TEXT_SECONDARY};">junior Python remote</code>
         &nbsp;·&nbsp;
         <code style="background:{CARD};border:1px solid {BORDER};border-radius:4px;
-                     padding:2px 8px;color:{TEXT_SECONDARY};">remote React developer</code>
+                     padding:2px 8px;color:{TEXT_SECONDARY};">React developer $80k</code>
     </p>
 </div>"""
 
@@ -391,8 +391,8 @@ def render() -> None:
     total_jobs = len(jobs_df)
 
     # ── Page header ────────────────────────────────────────────────────────────
-    st.title("⌘ Search")
-    st.caption(f"Search across {total_jobs:,} job postings by title, skill, company, salary, or plain language")
+    st.title("⌘ Find Your Next Role")
+    st.caption(f"Search {total_jobs:,} live job postings by title, skill, company, salary, or plain language")
     st.divider()
 
     # Command bar — centered 70% width
@@ -401,7 +401,7 @@ def render() -> None:
         st.markdown('<div class="cmd-wrap">', unsafe_allow_html=True)
         query = st.text_input(
             "search",
-            placeholder="⌘  Try: Python senior $120k · remote React · AWS demand · Stripe jobs",
+            placeholder="⌘  Try: junior Python remote · React developer $80k · AWS entry level · Stripe frontend",
             label_visibility="collapsed",
             key=_SEARCH_KEY,
         )

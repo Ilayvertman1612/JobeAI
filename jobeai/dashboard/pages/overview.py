@@ -173,11 +173,11 @@ def _hero(
             <h1 style="font-size:42px!important;font-weight:900!important;
                         color:#e6edf3!important;letter-spacing:-0.04em!important;
                         line-height:1.1!important;margin:0 0 8px!important;">
-                The tech job market,<br>
-                <span style="color:#6366f1;">decoded.</span>
+                Stop applying blind.<br>
+                <span style="color:#6366f1;">Start knowing what the market wants.</span>
             </h1>
             <p style="font-size:15px;color:#6b7280;margin:0 0 24px;">
-                Real intelligence from {total_jobs:,} live job postings — no noise, no estimates.</p>
+                Live data from {total_jobs:,} job postings — see which skills get hired, where to apply, and what to earn.</p>
             <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:28px;
                          padding:16px 20px;background:#0d1117;border:1px solid #21262d;
                          border-radius:10px;width:fit-content;">

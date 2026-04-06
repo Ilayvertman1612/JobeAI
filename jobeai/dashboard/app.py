@@ -24,7 +24,7 @@ from jobeai.dashboard.theme import (
 )
 
 st.set_page_config(
-    page_title="JobeAI — Job Market Intelligence",
+    page_title="JobeAI — For Junior Tech Candidates",
     page_icon="💼",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -43,7 +43,7 @@ with st.sidebar:
                     <p style="font-size:20px;font-weight:800;color:{TEXT_PRIMARY};
                                margin:0;letter-spacing:-0.03em;">JobeAI</p>
                     <p style="font-size:11px;color:{TEXT_MUTED};margin:2px 0 0;">
-                        Job Market Intelligence</p>
+                        Junior Dev Career Navigator</p>
                 </div>
             </div>
         </div>
@@ -57,30 +57,32 @@ with st.sidebar:
 _pg = st.navigation(
     {
         "🔍 Search": [
-            st.Page(search.render,          title="Search",            icon="🔍", default=True, url_path="search"),
+            st.Page(search.render,              title="Search",                 icon="🔍", default=True, url_path="search"),
         ],
-        "📊 Analytics": [
-            st.Page(overview.render,        title="Overview",          icon="📊", url_path="overview"),
-            st.Page(salary.render,          title="Salary Insights",   icon="💰", url_path="salary"),
-            st.Page(skills.render,          title="Skills & AI",       icon="🔧", url_path="skills"),
-            st.Page(trends.render,          title="Market Trends",     icon="📈", url_path="trends"),
-            st.Page(companies.render,       title="Company Intel",     icon="🏢", url_path="companies"),
-            st.Page(company_profile.render, title="Company Profile",   icon="🔎", url_path="company"),
-            st.Page(weekly_report.render,   title="Weekly Report",     icon="📰", url_path="weekly-report"),
-            st.Page(digest.render,          title="Digest",            icon="📬", url_path="digest"),
+        "🎯 Your Career": [
+            st.Page(career_intelligence.render, title="My Targeting Brief",     icon="🎯", url_path="career"),
+            st.Page(hired_60_days.render,       title="My 60-Day Plan",         icon="🚀", url_path="hired-60-days"),
+            st.Page(salary.render,              title="Salary Reality Check",   icon="💰", url_path="salary"),
         ],
-        "🧠 AI Tools": [
-            st.Page(career_intelligence.render, title="Career Intelligence", icon="🎯", url_path="career"),
-            st.Page(ask.render,             title="Ask JobeAI",        icon="💬", url_path="ask"),
-            st.Page(ai_radar.render,        title="AI Impact Radar",   icon="🤖", url_path="ai-radar"),
-            st.Page(hired_60_days.render,   title="Get Hired: 60 Days", icon="🚀", url_path="hired-60-days"),
+        "📊 The Market": [
+            st.Page(skills.render,              title="What's Being Hired",     icon="🔧", url_path="skills"),
+            st.Page(overview.render,            title="Market Pulse",           icon="📊", url_path="overview"),
+            st.Page(trends.render,              title="Hiring Trends",          icon="📈", url_path="trends"),
+            st.Page(companies.render,           title="Where to Apply",         icon="🏢", url_path="companies"),
         ],
         "📋 Jobs": [
-            st.Page(browse_jobs.render,     title="Browse Jobs",       icon="📋", url_path="browse"),
-            st.Page(saved_jobs.render,      title="Saved Jobs",        icon="🔖", url_path="saved"),
+            st.Page(browse_jobs.render,         title="Browse All Jobs",        icon="📋", url_path="browse"),
+            st.Page(saved_jobs.render,          title="My Saved Jobs",          icon="🔖", url_path="saved"),
         ],
-        "⚙️ System": [
-            st.Page(data_status.render,     title="Pipeline Status",   icon="⚙️", url_path="data-status"),
+        "💬 AI Tools": [
+            st.Page(ask.render,                 title="Ask the Market",         icon="💬", url_path="ask"),
+            st.Page(ai_radar.render,            title="AI Job Risk Tracker",    icon="🤖", url_path="ai-radar"),
+        ],
+        "📰 More": [
+            st.Page(weekly_report.render,       title="This Week's Market",     icon="📰", url_path="weekly-report"),
+            st.Page(digest.render,              title="Market Digest",          icon="📬", url_path="digest"),
+            st.Page(company_profile.render,     title="Company Deep Dive",      icon="🔎", url_path="company"),
+            st.Page(data_status.render,         title="Data Status",            icon="⚙️", url_path="data-status"),
         ],
     }
 )
@@ -362,9 +364,9 @@ def _show_welcome_banner() -> None:
     col_msg, col_btn = st.columns([8, 1])
     with col_msg:
         st.info(
-            "**Welcome to JobeAI!** — 23,000+ live tech jobs from Adzuna, Greenhouse, "
-            "Reed, Remotive, Himalayas & more. Use the sidebar to explore.",
-            icon="💼",
+            "**New here?** → Start with **[My Targeting Brief](/career)** — "
+            "see exactly which skills to build and where to apply, based on 23,884 live job postings.",
+            icon="🎯",
         )
     with col_btn:
         if st.button("✕", key="dismiss_welcome", help="Dismiss"):
