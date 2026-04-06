@@ -356,42 +356,18 @@ def _sidebar_stats() -> tuple:
     return last_run, m, n_skills, done_pct
 
 
-# ── Onboarding modal ───────────────────────────────────────────────────────────
-@st.dialog("Welcome to JobeAI \U0001f4bc", width="large")
-def _show_onboarding() -> None:
-    st.markdown(
-        f"""
-        <p style="font-size:15px;color:{TEXT_SECONDARY};line-height:1.7;margin:0 0 20px;">
-            JobeAI aggregates thousands of live tech job postings from
-            <b style="color:{TEXT_PRIMARY};">Adzuna, Remotive, The Muse, Reed, Arbeitnow,
-            RemoteOK, Himalayas,</b> and <b style="color:{TEXT_PRIMARY};">Greenhouse</b>
-            — then surfaces market intelligence you can actually use.
-        </p>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:24px;">
-            {"".join(f'''<div style="background:rgba(255,255,255,0.04);border:1px solid {BORDER};
-                border-radius:10px;padding:14px 16px;">
-                <p style="font-size:20px;margin:0 0 4px;">{icon}</p>
-                <p style="font-size:13px;font-weight:600;color:{TEXT_PRIMARY};margin:0 0 4px;">{title}</p>
-                <p style="font-size:12px;color:{TEXT_MUTED};margin:0;">{desc}</p>
-            </div>''' for icon, title, desc in [
-                ("🔍", "Smart Search", "Find jobs by skill, seniority, salary, or location"),
-                ("📊", "Market Overview", "Live stats on hiring trends and top companies"),
-                ("💰", "Salary Insights", "Real compensation data with a built-in calculator"),
-                ("🔖", "Saved Jobs", "Bookmark roles and export your shortlist to CSV"),
-            ])}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    c1, c2 = st.columns(2)
-    with c1:
-        if st.button(
-            "\U0001f680  Explore the market", type="primary", use_container_width=True
-        ):
-            st.session_state["onboarded"] = True
-            st.rerun()
-    with c2:
-        if st.button("Skip for now", use_container_width=True):
+# ── Onboarding welcome banner (non-blocking, shown inline above page) ──────────
+def _show_welcome_banner() -> None:
+    """Show a slim dismissible banner on first visit — no blocking dialog."""
+    col_msg, col_btn = st.columns([8, 1])
+    with col_msg:
+        st.info(
+            "**Welcome to JobeAI!** — 23,000+ live tech jobs from Adzuna, Greenhouse, "
+            "Reed, Remotive, Himalayas & more. Use the sidebar to explore.",
+            icon="💼",
+        )
+    with col_btn:
+        if st.button("✕", key="dismiss_welcome", help="Dismiss"):
             st.session_state["onboarded"] = True
             st.rerun()
 
@@ -531,10 +507,6 @@ except Exception as _page_exc:
         st.cache_data.clear()
         st.rerun()
 
-# ── Onboarding (first visit only — overlay on top of rendered page) ───────────
-try:
-    from streamlit.runtime.scriptrunner import get_script_run_ctx as _get_ctx
-    if _get_ctx() is not None and not st.session_state.get("onboarded"):
-        _show_onboarding()
-except Exception:
-    pass
+# ── Welcome banner (first visit only, shown above page content) ───────────────
+if not st.session_state.get("onboarded"):
+    _show_welcome_banner()
