@@ -1,0 +1,38 @@
+# JobeAI — Python dependencies
+# Install with:  pip install -r requirements.txt
+
+# ── Core framework ─────────────────────────────────────────────────────────────
+sqlalchemy>=2.0
+psycopg2-binary>=2.9          # PostgreSQL driver
+
+# ── Configuration ──────────────────────────────────────────────────────────────
+python-dotenv>=1.0
+pydantic>=2.0
+pydantic-settings>=2.3
+
+# ── HTTP ───────────────────────────────────────────────────────────────────────
+httpx>=0.27
+
+# ── AI / OpenAI ────────────────────────────────────────────────────────────────
+openai>=1.30
+
+# ── Data ───────────────────────────────────────────────────────────────────────
+pandas>=2.2
+numpy>=1.26
+
+# ── Dashboard ─────────────────────────────────────────────────────────────────
+streamlit>=1.35
+plotly>=5.22
+markupsafe>=2.1               # XSS-safe HTML escaping in job cards
+
+# ── REST API ──────────────────────────────────────────────────────────────────
+fastapi>=0.111
+uvicorn[standard]>=0.30
+redis>=5.0                    # optional — in-memory cache used if Redis unreachable
+
+# ── PDF parsing ───────────────────────────────────────────────────────────────
+pdfplumber>=0.10.0
+
+# ── Dev / test ────────────────────────────────────────────────────────────────
+pytest>=8.0
+ruff>=0.4

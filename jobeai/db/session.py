@@ -20,7 +20,7 @@ from jobeai.config.settings import get_settings
 
 _engine = None
 _SessionLocal = None
-_lock = threading.Lock()
+_lock = threading.RLock()
 
 
 def _get_engine():
@@ -34,6 +34,11 @@ def _get_engine():
                     pool_size=5,
                     max_overflow=10,
                     pool_pre_ping=True,
+                    pool_recycle=3600,
+                    connect_args={
+                        "connect_timeout": 10,
+                        "options": "-c statement_timeout=30000",
+                    },
                 )
     return _engine
 

@@ -18,6 +18,7 @@ category, tags, job_type, id → extra
 
 import logging
 import re
+import time
 from datetime import datetime
 from html.parser import HTMLParser
 from typing import Optional
@@ -29,6 +30,25 @@ from jobeai.collectors.base import BaseCollector, RawJob
 logger = logging.getLogger(__name__)
 
 API_URL = "https://remotive.com/api/remote-jobs"
+
+# Category slug → role_category
+_CATEGORY_ROLE_MAP: dict[str, str] = {
+    "Software Development": "software_engineering",
+    "Data Science":         "data",
+    "DevOps / Sysadmin":    "devops",
+    "Product":              "product",
+    "Design":               "design",
+}
+
+# Default categories fetched in multi-category mode
+DEFAULT_CATEGORIES: list[str] = [
+    "software-dev",
+    "data",
+    "devops-sysadmin",
+    "product",
+    "design",
+    "finance-legal",
+]
 
 # Matches a number (with optional commas/decimals) optionally followed by K/k
 _SALARY_RE = re.compile(r"([\d,]+(?:\.\d+)?)\s*([kK]?)")
@@ -121,38 +141,63 @@ def _derive_country(location: str) -> str:
 class RemotiveCollector(BaseCollector):
     """Collects remote jobs from the Remotive public API.
 
-    The API is unauthenticated and returns all current listings in a single
-    request (typically 100–300 jobs at any given time).
+    The API is unauthenticated.  Two modes:
+    - Single category: pass category="software-dev" (legacy behaviour)
+    - Multi-category:  pass categories=["software-dev", "data", ...] to
+      fetch several slugs with a 2-second delay between requests.
+      Defaults to DEFAULT_CATEGORIES when categories=[] is not overridden.
 
     Args:
-        category: Optional Remotive category slug to narrow results.
-                  Common values: "software-dev", "data", "design",
-                  "marketing", "customer-support".
-                  Defaults to fetching all categories.
+        category:   Single Remotive category slug (legacy / pipeline --source).
+        categories: List of category slugs for multi-category mode.
+                    Pass None to keep single-category behaviour.
     """
 
-    def __init__(self, category: Optional[str] = None) -> None:
-        self._category = category
+    def __init__(
+        self,
+        category: Optional[str] = None,
+        categories: Optional[list[str]] = None,
+    ) -> None:
+        self._category   = category
+        self._categories = categories
 
     def collect(self, **kwargs) -> list[RawJob]:
-        raw_items = self._fetch()
+        if self._categories is not None:
+            return self._collect_multi()
+        raw_items = self._fetch(self._category)
         results = [self._map(item) for item in raw_items]
         results = [r for r in results if r is not None]
-        logger.info(
-            "Remotive: collected %d jobs (category=%s)",
-            len(results),
-            self._category or "all",
-        )
+        logger.info("Remotive: collected %d jobs (category=%s)",
+                    len(results), self._category or "all")
+        return results
+
+    def _collect_multi(self) -> list[RawJob]:
+        seen_urls: set[str] = set()
+        results: list[RawJob] = []
+
+        for i, cat in enumerate(self._categories or DEFAULT_CATEGORIES):
+            raw_items = self._fetch(cat)
+            page_jobs = [self._map(item) for item in raw_items]
+            for job in page_jobs:
+                if job and job.source_url not in seen_urls:
+                    seen_urls.add(job.source_url)
+                    results.append(job)
+            logger.info("Remotive [%s]: %d jobs (total so far: %d)",
+                        cat, len([j for j in page_jobs if j]), len(results))
+            if i < len(self._categories or DEFAULT_CATEGORIES) - 1:
+                time.sleep(2)
+
+        logger.info("Remotive: multi-category total %d jobs", len(results))
         return results
 
     # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
 
-    def _fetch(self) -> list[dict]:
+    def _fetch(self, category: Optional[str] = None) -> list[dict]:
         params: dict = {}
-        if self._category:
-            params["category"] = self._category
+        if category:
+            params["category"] = category
 
         try:
             r = httpx.get(API_URL, params=params, timeout=20)
@@ -182,22 +227,27 @@ class RemotiveCollector(BaseCollector):
             except ValueError:
                 pass
 
+        category_str = item.get("category") or ""
+        role_cat = _CATEGORY_ROLE_MAP.get(category_str)
+
         return RawJob(
-            title       = item.get("title", "").strip(),
-            source      = "remotive",
-            source_url  = source_url,
-            company     = (item.get("company_name") or "Unknown").strip(),
-            country     = _derive_country(location),
-            location    = location,
-            description = _strip_html(item.get("description") or ""),
-            salary_min  = salary_min,
-            salary_max  = salary_max,
-            posted_date = posted_date,
-            extra       = {
-                "category":    item.get("category", ""),
+            title         = item.get("title", "").strip(),
+            source        = "remotive",
+            source_url    = source_url,
+            company       = (item.get("company_name") or "Unknown").strip(),
+            country       = _derive_country(location),
+            location      = location,
+            description   = _strip_html(item.get("description") or ""),
+            salary_min    = salary_min,
+            salary_max    = salary_max,
+            posted_date   = posted_date,
+            role_category = role_cat,
+            extra         = {
+                "category":    category_str,
                 "tags":        item.get("tags", []),
                 "job_type":    item.get("job_type", ""),
                 "remotive_id": item.get("id"),
                 "logo":        item.get("company_logo", ""),
+                "is_remote":   True,
             },
         )

@@ -29,6 +29,8 @@ class RawJob:
     salary_max:  Optional[float] = None
     posted_date: Optional[datetime] = None
     extra:       dict = field(default_factory=dict)  # source-specific fields
+    role_category: Optional[str] = None             # pre-computed category (overridden by AI later)
+    seniority:     Optional[str] = None             # pre-computed level (overridden by AI later)
 
 
 class BaseCollector(ABC):

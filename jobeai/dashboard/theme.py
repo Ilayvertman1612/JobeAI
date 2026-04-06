@@ -665,6 +665,39 @@ def section_header(title: str, subtitle: str = "") -> str:
     </div>"""
 
 
+# ── CHART_CONFIG + apply_theme (spec-compatible names) ────────────────────────
+CHART_CONFIG = {
+    "paper_bgcolor": "rgba(0,0,0,0)",
+    "plot_bgcolor":  "rgba(0,0,0,0)",
+    "font": {
+        "color":  TEXT_SECONDARY,
+        "family": "Inter, -apple-system, sans-serif",
+    },
+    "margin": {"t": 40, "b": 40, "l": 40, "r": 40},
+    "colorway": [INDIGO, GREEN, AMBER, ROSE, PURPLE, CYAN, "#fb923c", "#e879f9"],
+    "xaxis": {
+        "gridcolor": BORDER,
+        "linecolor": BORDER_ACT,
+        "tickcolor": TEXT_MUTED,
+        "tickfont":  {"color": TEXT_MUTED},
+    },
+    "yaxis": {
+        "gridcolor": BORDER,
+        "linecolor": BORDER_ACT,
+        "tickcolor": TEXT_MUTED,
+        "tickfont":  {"color": TEXT_MUTED},
+    },
+}
+
+
+def apply_theme(fig: go.Figure, title: str = "", height: int = 340) -> go.Figure:
+    """Alias for apply() — stamps dark theme onto any Plotly figure.
+
+    Exposed as apply_theme so page code can `from jobeai.dashboard.theme import apply_theme`.
+    """
+    return apply(fig, title=title, height=height)
+
+
 def page_header(title: str, subtitle: str = "", badge: str = "") -> str:
     """Full-width page header with optional live badge."""
     badge_html = (
@@ -685,3 +718,317 @@ def page_header(title: str, subtitle: str = "", badge: str = "") -> str:
         <p style="font-size:14px;color:{TEXT_MUTED};margin:0;
                   font-family:Inter,sans-serif;">{subtitle}</p>
     </div>"""
+
+
+# ── 2026 Design Refresh ───────────────────────────────────────────────────────
+# New primitives used by redesigned pages.  Old constants kept for compatibility.
+
+COLORS: dict[str, str] = {
+    "bg_base":       "#060910",
+    "bg_surface":    "#0d1117",
+    "bg_elevated":   "#161b22",
+    "bg_hover":      "#1c2128",
+    "border":        "#21262d",
+    "border_accent": "#30363d",
+    "indigo":        "#6366f1",
+    "indigo_dim":    "#312e81",
+    "indigo_glow":   "rgba(99,102,241,0.15)",
+    "green":         "#10b981",
+    "amber":         "#f59e0b",
+    "red":           "#ef4444",
+    "cyan":          "#06b6d4",
+    "text_primary":  "#e6edf3",
+    "text_secondary":"#8b949e",
+    "text_muted":    "#484f58",
+}
+
+# Inject these CSS classes once at startup via app.py
+DESIGN_CSS = """<style>
+.live-dot {
+    width:8px;height:8px;background:#10b981;
+    border-radius:50%;display:inline-block;
+    animation:pulse-g 2s infinite;
+}
+@keyframes pulse-g {
+    0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(16,185,129,.4);}
+    50%{opacity:.8;box-shadow:0 0 0 6px rgba(16,185,129,0);}
+}
+.stat-badge{
+    display:inline-flex;align-items:center;gap:6px;
+    background:#161b22;border:1px solid #21262d;
+    border-radius:6px;padding:6px 12px;
+    font-size:12px;color:#8b949e;
+}
+.stat-badge .value{color:#e6edf3;font-weight:600;}
+.jb-skill-pill{
+    display:inline-block;
+    background:rgba(99,102,241,.1);
+    border:1px solid rgba(99,102,241,.25);
+    color:#a5b4fc;border-radius:999px;
+    padding:2px 9px;font-size:11px;font-weight:500;margin:2px;
+}
+.jb-apply-btn{
+    display:inline-flex;align-items:center;gap:5px;
+    padding:5px 12px;
+    background:rgba(99,102,241,.1);
+    border:1px solid rgba(99,102,241,.3);
+    border-radius:6px;color:#a5b4fc;
+    font-size:11px;font-weight:500;
+    text-decoration:none;
+}
+.jb-apply-btn:hover{
+    background:rgba(99,102,241,.2);
+    border-color:rgba(99,102,241,.5);color:#c7d2fe;
+}
+</style>"""
+
+
+def chart(
+    fig: go.Figure,
+    title: str | None = None,
+    height: int = 380,
+    subtitle: str | None = None,
+    source: str | None = None,
+) -> go.Figure:
+    """Apply JobeAI premium theme to any Plotly figure.
+
+    Parameters
+    ----------
+    title    : bold headline rendered above the chart
+    height   : pixel height (small=250, standard=380, large=500)
+    subtitle : muted sub-headline rendered below title
+    source   : data-source note shown at bottom-left
+    """
+    title_text: str | None = None
+    if title:
+        if subtitle:
+            title_text = (
+                f"<b style='color:#e6edf3;font-size:15px'>{title}</b>"
+                f"<br><sup style='color:#8b949e;font-size:11px'>{subtitle}</sup>"
+            )
+        else:
+            title_text = f"<b style='color:#e6edf3;font-size:15px'>{title}</b>"
+
+    annotations: list[dict] = []
+    if source:
+        annotations.append(dict(
+            text=f"Source: {source}",
+            xref="paper", yref="paper",
+            x=0, y=-0.14,
+            showarrow=False,
+            font=dict(size=10, color="#484f58"),
+            xanchor="left",
+        ))
+
+    layout: dict = dict(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(
+            family="-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif",
+            color="#8b949e",
+            size=12,
+        ),
+        height=height,
+        margin=dict(
+            t=72 if title else 24,
+            b=52 if source else 24,
+            l=16, r=16,
+        ),
+        xaxis=dict(
+            gridcolor="#1c2128",
+            linecolor="#30363d",
+            tickcolor="#484f58",
+            tickfont=dict(color="#8b949e", size=11),
+            showgrid=True,
+            zeroline=False,
+            zerolinecolor="#30363d",
+            showspikes=False,
+        ),
+        yaxis=dict(
+            gridcolor="#1c2128",
+            linecolor="#30363d",
+            tickcolor="#484f58",
+            tickfont=dict(color="#8b949e", size=11),
+            showgrid=True,
+            zeroline=False,
+            zerolinecolor="#30363d",
+        ),
+        colorway=[
+            "#6366f1", "#10b981", "#f59e0b",
+            "#8b5cf6", "#06b6d4", "#f97316",
+            "#ec4899", "#84cc16",
+        ],
+        showlegend=True,
+        legend=dict(
+            bgcolor="rgba(13,17,23,0.8)",
+            bordercolor="#21262d",
+            borderwidth=1,
+            font=dict(color="#8b949e", size=11),
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="right",
+            x=1,
+        ),
+        hoverlabel=dict(
+            bgcolor="#161b22",
+            bordercolor="#30363d",
+            font=dict(color="#e6edf3", size=12),
+        ),
+        hovermode="closest",
+        annotations=annotations,
+    )
+
+    if title_text:
+        layout["title"] = dict(
+            text=title_text,
+            font=dict(size=15, color="#e6edf3"),
+            x=0, xanchor="left",
+            xref="paper",
+        )
+
+    fig.update_layout(**layout)
+    return fig
+
+
+# ── Chart helpers ──────────────────────────────────────────────────────────────
+
+COMPANY_COLORS = [
+    "#6366f1", "#10b981", "#f59e0b",
+    "#ef4444", "#8b5cf6", "#06b6d4",
+    "#f97316", "#ec4899",
+]
+
+
+def company_color(name: str) -> str:
+    """Deterministic color for a company name."""
+    if not name:
+        return COMPANY_COLORS[0]
+    return COMPANY_COLORS[ord(name[0].upper()) % len(COMPANY_COLORS)]
+
+
+def add_benchmark_line(
+    fig: go.Figure,
+    value: float,
+    label: str,
+    color: str = "#f59e0b",
+    axis: str = "y",
+) -> go.Figure:
+    """Add a dotted reference line with annotation to a chart."""
+    if axis == "y":
+        fig.add_hline(
+            y=value,
+            line_dash="dot",
+            line_color=color,
+            line_width=1.5,
+            annotation_text=f"  {label}",
+            annotation_position="top right",
+            annotation_font=dict(color=color, size=10),
+            annotation_bgcolor="rgba(13,17,23,0.75)",
+        )
+    else:
+        fig.add_vline(
+            x=value,
+            line_dash="dot",
+            line_color=color,
+            line_width=1.5,
+            annotation_text=f"  {label}",
+            annotation_position="top right",
+            annotation_font=dict(color=color, size=10),
+            annotation_bgcolor="rgba(13,17,23,0.75)",
+        )
+    return fig
+
+
+def add_quadrant_labels(
+    fig: go.Figure,
+    x_mid: float,
+    y_mid: float,
+) -> go.Figure:
+    """Overlay four quadrant labels on a scatter chart."""
+    labels = [
+        (x_mid * 1.6,  y_mid * 1.08, "🏆 Priority skills",  "#10b981"),
+        (x_mid * 0.25, y_mid * 1.08, "💰 High pay, niche",  "#f59e0b"),
+        (x_mid * 1.6,  y_mid * 0.92, "📈 Common baseline",  "#8b949e"),
+        (x_mid * 0.25, y_mid * 0.92, "⚠️ Low priority",    "#ef4444"),
+    ]
+    for x, y, text, color in labels:
+        fig.add_annotation(
+            x=x, y=y,
+            text=text,
+            showarrow=False,
+            font=dict(color=color, size=11, family="system-ui"),
+            bgcolor="rgba(13,17,23,0.75)",
+            bordercolor=color,
+            borderwidth=1,
+            borderpad=4,
+        )
+    return fig
+
+
+def metric_card(label: str, value: str, delta: str,
+                delta_type: str = "neutral") -> str:
+    """Premium HTML metric card — label / big number / delta line."""
+    color = {"positive": "#10b981", "neutral": "#8b949e",
+             "negative": "#ef4444"}.get(delta_type, "#8b949e")
+    return (
+        f'<div style="background:#0d1117;border:1px solid #21262d;'
+        f'border-radius:12px;padding:20px 24px;height:100%;">'
+        f'<div style="font-size:12px;color:#8b949e;margin-bottom:6px;'
+        f'font-weight:500;">{label}</div>'
+        f'<div style="font-size:32px;font-weight:700;color:#e6edf3;'
+        f'letter-spacing:-1px;line-height:1;">{value}</div>'
+        f'<div style="font-size:12px;margin-top:6px;font-weight:500;'
+        f'color:{color};">{delta}</div>'
+        f'</div>'
+    )
+
+
+def insight_box_html(text: str, label: str = "Key insight") -> str:
+    """Indigo left-bordered insight callout."""
+    return (
+        f'<div style="background:rgba(99,102,241,.08);'
+        f'border:1px solid rgba(99,102,241,.2);'
+        f'border-left:3px solid #6366f1;border-radius:8px;'
+        f'padding:14px 18px;margin:24px 0;">'
+        f'<div style="font-size:11px;font-weight:600;color:#6366f1;'
+        f'letter-spacing:.05em;text-transform:uppercase;margin-bottom:6px;">'
+        f'💡 {label}</div>'
+        f'<div style="font-size:14px;color:#c9d1d9;line-height:1.6;">{text}</div>'
+        f'</div>'
+    )
+
+
+def skill_row_html(rank: int, skill: str, pct: float, count: int) -> str:
+    """One row of the skill demand leaderboard with animated progress bar."""
+    max_pct = 25.0  # assume top skill ≤ 25% so bar fills cleanly
+    bar_w   = min(int(pct / max_pct * 100), 100)
+    return (
+        f'<div style="display:flex;align-items:center;gap:12px;padding:9px 0;'
+        f'border-bottom:1px solid #21262d;">'
+        f'<span style="font-size:11px;color:#484f58;width:20px;text-align:right;'
+        f'flex-shrink:0;">{rank}</span>'
+        f'<span style="font-size:14px;color:#e6edf3;flex:1;font-weight:500;'
+        f'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{skill}</span>'
+        f'<div style="width:120px;flex-shrink:0;">'
+        f'<div style="background:#21262d;border-radius:999px;height:6px;overflow:hidden;">'
+        f'<div style="height:100%;border-radius:999px;width:{bar_w}%;'
+        f'background:linear-gradient(90deg,#6366f1,#8b5cf6);"></div>'
+        f'</div></div>'
+        f'<span style="font-size:12px;color:#6366f1;font-weight:600;'
+        f'width:36px;text-align:right;flex-shrink:0;">{int(pct)}%</span>'
+        f'</div>'
+    )
+
+
+def company_circle_html(company: str, size: int = 36) -> str:
+    """Colored rounded square with company initial — for job and company cards."""
+    initial = company[0].upper() if company else "?"
+    color   = PALETTE[abs(hash(company)) % len(PALETTE)]
+    r       = max(size // 4, 6)
+    return (
+        f'<div style="width:{size}px;height:{size}px;border-radius:{r}px;flex-shrink:0;'
+        f'background:{color}20;border:1px solid {color}40;'
+        f'display:flex;align-items:center;justify-content:center;'
+        f'font-size:{size // 3}px;font-weight:800;color:{color};">{initial}</div>'
+    )

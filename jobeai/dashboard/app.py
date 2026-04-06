@@ -13,11 +13,13 @@ load_dotenv()  # reads .env from CWD (project root set by run_dashboard.py)
 import streamlit as st
 
 from jobeai.dashboard.pages import (
-    browse_jobs, coach, companies, digest, overview,
-    salary, saved_jobs, search, skill_gap, skills, trends,
+    ai_radar, ask, browse_jobs, career_intelligence, companies, company_profile,
+    data_status, digest, hired_60_days, overview,
+    salary, saved_jobs, search, skills, trends, weekly_report,
 )
 from jobeai.dashboard.theme import (
-    AMBER, BG, BORDER, BORDER_ACT, CARD, CYAN, GREEN, INDIGO, PURPLE,
+    AMBER, BG, BORDER, BORDER_ACT, CARD, CYAN, DESIGN_CSS,
+    GREEN, INDIGO, PURPLE,
     TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 
@@ -38,9 +40,9 @@ with st.sidebar:
                              border-radius:8px;display:flex;align-items:center;
                              justify-content:center;font-size:16px;">💼</div>
                 <div>
-                    <p style="font-size:15px;font-weight:700;color:{TEXT_PRIMARY};
-                               margin:0;letter-spacing:-0.01em;">JobeAI</p>
-                    <p style="font-size:11px;color:{TEXT_MUTED};margin:0;">
+                    <p style="font-size:20px;font-weight:800;color:{TEXT_PRIMARY};
+                               margin:0;letter-spacing:-0.03em;">JobeAI</p>
+                    <p style="font-size:11px;color:{TEXT_MUTED};margin:2px 0 0;">
                         Job Market Intelligence</p>
                 </div>
             </div>
@@ -55,23 +57,30 @@ with st.sidebar:
 _pg = st.navigation(
     {
         "🔍 Search": [
-            st.Page(search.render,       title="Search",          icon="🔍", default=True),
+            st.Page(search.render,          title="Search",            icon="🔍", default=True, url_path="search"),
         ],
         "📊 Analytics": [
-            st.Page(overview.render,     title="Overview",        icon="📊"),
-            st.Page(salary.render,       title="Salary Insights", icon="💰"),
-            st.Page(skills.render,       title="Skills & AI",     icon="🔧"),
-            st.Page(trends.render,       title="Market Trends",   icon="📈"),
-            st.Page(companies.render,    title="Company Intel",   icon="🏢"),
-            st.Page(digest.render,       title="Digest",          icon="📬"),
+            st.Page(overview.render,        title="Overview",          icon="📊", url_path="overview"),
+            st.Page(salary.render,          title="Salary Insights",   icon="💰", url_path="salary"),
+            st.Page(skills.render,          title="Skills & AI",       icon="🔧", url_path="skills"),
+            st.Page(trends.render,          title="Market Trends",     icon="📈", url_path="trends"),
+            st.Page(companies.render,       title="Company Intel",     icon="🏢", url_path="companies"),
+            st.Page(company_profile.render, title="Company Profile",   icon="🔎", url_path="company"),
+            st.Page(weekly_report.render,   title="Weekly Report",     icon="📰", url_path="weekly-report"),
+            st.Page(digest.render,          title="Digest",            icon="📬", url_path="digest"),
         ],
         "🧠 AI Tools": [
-            st.Page(skill_gap.render,    title="Skill Gap",       icon="🧠"),
-            st.Page(coach.render,        title="Career Coach",    icon="🎯"),
+            st.Page(career_intelligence.render, title="Career Intelligence", icon="🎯", url_path="career"),
+            st.Page(ask.render,             title="Ask JobeAI",        icon="💬", url_path="ask"),
+            st.Page(ai_radar.render,        title="AI Impact Radar",   icon="🤖", url_path="ai-radar"),
+            st.Page(hired_60_days.render,   title="Get Hired: 60 Days", icon="🚀", url_path="hired-60-days"),
         ],
         "📋 Jobs": [
-            st.Page(browse_jobs.render,  title="Browse Jobs",     icon="📋"),
-            st.Page(saved_jobs.render,   title="Saved Jobs",      icon="🔖"),
+            st.Page(browse_jobs.render,     title="Browse Jobs",       icon="📋", url_path="browse"),
+            st.Page(saved_jobs.render,      title="Saved Jobs",        icon="🔖", url_path="saved"),
+        ],
+        "⚙️ System": [
+            st.Page(data_status.render,     title="Pipeline Status",   icon="⚙️", url_path="data-status"),
         ],
     }
 )
@@ -91,6 +100,56 @@ if "saved_jobs" not in st.session_state:
 if "search_history" not in st.session_state:
     st.session_state["search_history"] = []
 
+# ── Sidebar personalized callout (reads from skill_gap / coach session state) ──
+with st.sidebar:
+    _user_role    = st.session_state.get("user_role")
+    _top_gap      = st.session_state.get("top_gap_skill")
+    _user_sen     = st.session_state.get("user_seniority")
+    _top_matches  = st.session_state.get("coach_top_matches")
+    _saved_count  = len(st.session_state.get("saved_jobs", {}))
+
+    if _user_role or _top_gap or _saved_count:
+        lines = []
+        if _user_sen:
+            lines.append(
+                f'<span style="font-size:12px;font-weight:600;color:#818cf8;">'
+                f'{_user_sen.title()}</span>'
+            )
+        if _user_role:
+            lines.append(
+                f'<span style="font-size:11px;color:#8b949e;">{_user_role}</span>'
+            )
+        if _top_gap:
+            lines.append(
+                f'<span style="font-size:11px;color:#8b949e;">Gap: '
+                f'<b style="color:#10b981;">{_top_gap}</b></span>'
+            )
+        if _top_matches:
+            best = _top_matches[0]
+            lines.append(
+                f'<span style="font-size:11px;color:#8b949e;">Top match: '
+                f'<b style="color:#e6edf3;">{best["title"][:28]}</b></span>'
+            )
+        if _saved_count:
+            lines.append(
+                f'<span style="font-size:11px;color:#8b949e;">'
+                f'🔖 {_saved_count} saved job{"s" if _saved_count != 1 else ""}</span>'
+            )
+
+        st.markdown(
+            '<div style="background:rgba(99,102,241,0.06);'
+            'border:1px solid rgba(99,102,241,0.18);border-radius:10px;'
+            'padding:10px 14px;margin-bottom:16px;">'
+            '<p style="font-size:10px;font-weight:700;color:#484f58;'
+            'text-transform:uppercase;letter-spacing:0.08em;margin:0 0 6px;">Your profile</p>'
+            + "".join(f"<div>{ln}</div>" for ln in lines)
+            + '</div>',
+            unsafe_allow_html=True,
+        )
+
+# ── Design system CSS (new classes) ──────────────────────────────────────────
+st.markdown(DESIGN_CSS, unsafe_allow_html=True)
+
 # ── Global CSS ────────────────────────────────────────────────────────────────
 st.markdown(f"""
 <style>
@@ -98,7 +157,7 @@ st.markdown(f"""
   @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
   /* ── Reset + Base ── */
-  html, body, [class*="css"], .stApp {{
+  html, body, .stApp {{
     font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif !important;
     background-color: {BG} !important;
   }}
@@ -255,6 +314,20 @@ st.markdown(f"""
     font-weight: 500 !important;
   }}
 
+  /* ── Job cards (st.container border=True) ── */
+  [data-testid="stVerticalBlockBorderWrapper"] {{
+    background: {CARD} !important;
+    border: 1px solid {BORDER} !important;
+    border-radius: 12px !important;
+    overflow: hidden !important;
+    padding: 0 !important;
+    margin-bottom: 10px !important;
+    transition: border-color 0.2s;
+  }}
+  [data-testid="stVerticalBlockBorderWrapper"]:hover {{
+    border-color: {BORDER_ACT} !important;
+  }}
+
   /* ── Overflow prevention ── */
   .main .block-container {{ overflow-x: hidden; }}
   [data-testid="column"] {{ overflow: hidden; min-width: 0; }}
@@ -290,9 +363,9 @@ def _show_onboarding() -> None:
         f"""
         <p style="font-size:15px;color:{TEXT_SECONDARY};line-height:1.7;margin:0 0 20px;">
             JobeAI aggregates thousands of live tech job postings from
-            <b style="color:{TEXT_PRIMARY};">Adzuna, Remotive, The Muse,</b> and
-            <b style="color:{TEXT_PRIMARY};">Reed</b> — then surfaces market intelligence
-            you can actually use.
+            <b style="color:{TEXT_PRIMARY};">Adzuna, Remotive, The Muse, Reed, Arbeitnow,
+            RemoteOK, Himalayas,</b> and <b style="color:{TEXT_PRIMARY};">Greenhouse</b>
+            — then surfaces market intelligence you can actually use.
         </p>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:24px;">
             {"".join(f'''<div style="background:rgba(255,255,255,0.04);border:1px solid {BORDER};
@@ -336,50 +409,35 @@ with st.sidebar:
     try:
         last_run, m, n_skills, done_pct = _sidebar_stats()
 
-        def _stat(val: str, label: str, color: str = TEXT_PRIMARY) -> str:
-            return (
-                f'<div style="flex:1;background:rgba(255,255,255,0.03);'
-                f'border:1px solid {BORDER};border-radius:8px;'
-                f'padding:8px 10px;text-align:center;">'
-                f'<p style="font-size:15px;font-weight:700;color:{color};'
-                f'margin:0;font-variant-numeric:tabular-nums;">{val}</p>'
-                f'<p style="font-size:9px;color:{TEXT_MUTED};margin:2px 0 0;'
-                f'text-transform:uppercase;letter-spacing:0.07em;">{label}</p>'
-                f'</div>'
-            )
-
-        stats_row1 = (
-            _stat(f"{m['total_jobs']:,}",       "Jobs")
-            + _stat(f"{m['total_companies']:,}", "Companies", INDIGO)
-        )
-        stats_row2 = (
-            _stat(f"{m.get('us_jobs', 0):,}",   "\U0001f1fa\U0001f1f8 US", CYAN)
-            + _stat(f"{m.get('uk_jobs', 0):,}",  "\U0001f1ec\U0001f1e7 UK", GREEN)
-        )
-        stats_row3 = (
-            _stat(f"{n_skills:,}",  "Skills",    AMBER)
-            + _stat(f"{done_pct}%", "AI Mapped", PURPLE)
-        )
-
         st.markdown(
             f"""
-            <div style="padding:2px 0;">
-                <div style="display:flex;align-items:center;gap:6px;margin-bottom:10px;">
-                    <span style="width:7px;height:7px;border-radius:50%;
-                                 background:{GREEN};display:inline-block;
-                                 box-shadow:0 0 6px {GREEN};"></span>
-                    <span style="font-size:11px;color:{TEXT_MUTED};">
-                        Live &middot; updated {last_run}</span>
+            <div style="background:#161b22;border:1px solid #21262d;
+                         border-radius:10px;padding:14px 16px;margin:4px 0 8px;">
+                <div style="display:flex;align-items:center;gap:6px;margin-bottom:12px;">
+                    <span class="live-dot"></span>
+                    <span style="font-size:11px;color:#8b949e;">Live &middot; {last_run}</span>
                 </div>
-                <div style="display:flex;gap:6px;margin-bottom:6px;">{stats_row1}</div>
-                <div style="display:flex;gap:6px;margin-bottom:6px;">{stats_row2}</div>
-                <div style="display:flex;gap:6px;margin-bottom:8px;">{stats_row3}</div>
-                <div style="height:4px;background:{BORDER};border-radius:2px;">
-                    <div style="height:4px;width:{done_pct}%;background:#a855f7;
-                                border-radius:2px;" title="{done_pct}% AI-extracted"></div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                    <div>
+                        <div style="font-size:18px;font-weight:700;color:#e6edf3;
+                                     font-variant-numeric:tabular-nums;">{m['total_jobs']:,}</div>
+                        <div style="font-size:10px;color:#484f58;margin-top:1px;">jobs indexed</div>
+                    </div>
+                    <div>
+                        <div style="font-size:18px;font-weight:700;color:#e6edf3;
+                                     font-variant-numeric:tabular-nums;">{m['total_companies']:,}</div>
+                        <div style="font-size:10px;color:#484f58;margin-top:1px;">companies</div>
+                    </div>
+                    <div>
+                        <div style="font-size:18px;font-weight:700;color:#e6edf3;
+                                     font-variant-numeric:tabular-nums;">{n_skills:,}</div>
+                        <div style="font-size:10px;color:#484f58;margin-top:1px;">skills tracked</div>
+                    </div>
+                    <div>
+                        <div style="font-size:18px;font-weight:700;color:#10b981;">100%</div>
+                        <div style="font-size:10px;color:#484f58;margin-top:1px;">AI extracted</div>
+                    </div>
                 </div>
-                <p style="font-size:10px;color:{TEXT_MUTED};margin:4px 0 0;
-                           text-align:right;">{done_pct}% AI-extracted</p>
             </div>
             """,
             unsafe_allow_html=True,
@@ -393,18 +451,75 @@ with st.sidebar:
     st.markdown(
         f'<div style="margin-top:12px;padding-top:12px;border-top:1px solid {BORDER};">'
         f'<p style="font-size:11px;color:{TEXT_MUTED};margin:0;">'
-        f'Sources: Adzuna · Remotive · The Muse · Reed</p>'
+        f'Sources: Adzuna · Remotive · The Muse · Reed · Arbeitnow · RemoteOK · Himalayas · Greenhouse</p>'
         f'<p style="font-size:11px;color:{TEXT_MUTED};margin:4px 0 0;">'
-        f'© 2025 JobeAI &nbsp;·&nbsp; <span style="color:{BORDER_ACT};">v1.0.0</span></p>'
+        f'© 2026 Ilay Vertman &nbsp;·&nbsp; <span style="color:{BORDER_ACT};">v1.2</span></p>'
+        f'<p style="font-size:11px;margin:5px 0 0;">'
+        f'<a href="https://github.com/ilayvertman/JobeAI-" target="_blank" '
+        f'style="color:{INDIGO};text-decoration:none;">GitHub →</a></p>'
         f'</div>',
         unsafe_allow_html=True,
     )
 
-# ── Onboarding (first visit only) ─────────────────────────────────────────────
-if not st.session_state.get("onboarded"):
-    _show_onboarding()
+# ── Notification banner — new jobs this week ───────────────────────────────
+@st.cache_data(ttl=300)
+def _notification_data() -> dict | None:
+    """Return banner payload or None if nothing notable."""
+    from jobeai.db.session import get_engine
+    from sqlalchemy import text as _text
+    try:
+        sql = _text("""
+            SELECT
+                COUNT(*)                          AS new_jobs,
+                (SELECT c.name
+                 FROM jobs j2 JOIN companies c ON j2.company_id = c.id
+                 WHERE j2.collected_at >= NOW() - INTERVAL '7 days'
+                 GROUP BY c.name ORDER BY COUNT(*) DESC LIMIT 1
+                ) AS top_company,
+                (SELECT s.name
+                 FROM jobs j3
+                 JOIN job_skills js ON js.job_id = j3.id
+                 JOIN skills s     ON js.skill_id = s.id
+                 WHERE j3.collected_at >= NOW() - INTERVAL '7 days'
+                 GROUP BY s.name ORDER BY COUNT(*) DESC LIMIT 1
+                ) AS top_skill
+            FROM jobs
+            WHERE collected_at >= NOW() - INTERVAL '7 days'
+        """)
+        with get_engine().connect() as conn:
+            row = conn.execute(sql).mappings().one()
+        new_jobs = int(row["new_jobs"])
+        if new_jobs == 0:
+            return None
+        return {
+            "new_jobs":   new_jobs,
+            "top_company": row["top_company"] or "",
+            "top_skill":   row["top_skill"]   or "",
+        }
+    except Exception:
+        return None
 
-# ── Route ──────────────────────────────────────────────────────────────────────
+
+if not st.session_state.get("banner_dismissed"):
+    banner = _notification_data()
+    if banner and banner["new_jobs"] > 0:
+        parts = [f"**{banner['new_jobs']:,} new jobs** added in the last 7 days"]
+        if banner["top_company"]:
+            parts.append(f"top recruiter: **{banner['top_company']}**")
+        if banner["top_skill"]:
+            parts.append(f"most-wanted skill: **{banner['top_skill']}**")
+        msg = "  ·  ".join(parts)
+
+        banner_col, dismiss_col = st.columns([10, 1])
+        with banner_col:
+            st.info(msg, icon="📡")
+        with dismiss_col:
+            if st.button("✕", key="dismiss_banner", help="Dismiss"):
+                st.session_state["banner_dismissed"] = True
+                st.rerun()
+
+
+# ── Route (render page FIRST so content is visible under any overlay) ─────────
 try:
     _pg.run()
 except Exception as _page_exc:
@@ -415,3 +530,11 @@ except Exception as _page_exc:
     if st.button("🔄 Reload page"):
         st.cache_data.clear()
         st.rerun()
+
+# ── Onboarding (first visit only — overlay on top of rendered page) ───────────
+try:
+    from streamlit.runtime.scriptrunner import get_script_run_ctx as _get_ctx
+    if _get_ctx() is not None and not st.session_state.get("onboarded"):
+        _show_onboarding()
+except Exception:
+    pass

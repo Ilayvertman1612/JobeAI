@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # OpenAI (optional — required only for AI skill extraction)
     openai_api_key: str = ""
 
+    # Anthropic (optional — required only for batch AI extraction)
+    anthropic_api_key: str = ""
+
     # The Muse API (optional — raises rate limits when set)
     # Free key: https://www.themuse.com/developers
     themuse_api_key: str = ""
@@ -24,11 +27,23 @@ class Settings(BaseSettings):
 
     # Pipeline behaviour
     ingestion_pages_per_query: int = 3
+    arbeitnow_pages: int = 5  # pages to fetch per run (100 jobs/page)
 
     # REST API — dev key (change in production)
     api_key_dev: str = "dev-only-insecure-key-change-me"
 
-    model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
+    # Dashboard caching
+    cache_ttl_seconds: int = 300   # 5-min default for all heavy queries
+    cache_ttl_fast:    int = 60    # 1-min for lightweight / frequently changing data
+
+    # Salary filter thresholds (used in get_jobs_filtered and browse UI)
+    salary_brackets: list[int] = [0, 80_000, 120_000, 160_000]
+
+    # Salary data quality guards (exclude hourly rates / bad data)
+    salary_min_floor:   float = 1_000.0
+    salary_max_ceiling: float = 1_000_000.0
+
+    model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "arbitrary_types_allowed": True}
 
 
 @lru_cache(maxsize=1)

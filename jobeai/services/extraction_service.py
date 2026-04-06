@@ -8,28 +8,30 @@ Uses GPT-4o-mini to enrich every job record with:
   - remote_type       : str       — fills in where regex missed
   - role_category     : str       — normalised role bucket
 
-Only jobs with extraction_status == "pending" are processed.
-Commits every BATCH_SIZE jobs so a crash never loses the whole run.
-
-AI-extracted skills are also written into the job_skills join table so that
-_update_skill_mention_counts() (which reads from job_skills) picks them up.
+Runs up to CONCURRENCY requests in parallel using asyncio + AsyncOpenAI.
+Skips jobs with descriptions under MIN_DESC_LEN characters (useless for GPT).
+Commits every COMMIT_EVERY jobs so a crash never loses the whole run.
 """
 
+import asyncio
 import json
 import logging
+import time
 from typing import Optional
 
-from openai import OpenAI
+from openai import AsyncOpenAI, OpenAI, RateLimitError
 from pydantic import BaseModel
 from sqlalchemy import func
 
 from jobeai.config.settings import get_settings
 from jobeai.db.models import Job, JobSkill, Skill
-from jobeai.db.session import get_engine, get_session
+from jobeai.db.session import get_session
 
 logger = logging.getLogger(__name__)
 
-BATCH_SIZE = 20
+CONCURRENCY  = 10    # max parallel OpenAI requests
+COMMIT_EVERY = 50    # flush to DB every N jobs
+MIN_DESC_LEN = 50    # skip jobs shorter than this
 
 VALID_SENIORITY = {"intern", "junior", "mid", "senior", "staff", "principal"}
 VALID_REMOTE    = {"remote", "hybrid", "onsite", "unknown"}
@@ -55,11 +57,13 @@ Return a JSON object with these keys:
 
 
 class ExtractionResult(BaseModel):
-    skills:        list[str]      = []
-    tools:         list[str]      = []
-    seniority:     Optional[str]  = None
-    remote_type:   Optional[str]  = None
-    role_category: Optional[str]  = None
+    job_id:        int
+    skills:        list[str]     = []
+    tools:         list[str]     = []
+    seniority:     Optional[str] = None
+    remote_type:   Optional[str] = None
+    role_category: Optional[str] = None
+    failed:        bool          = False
 
 
 class ExtractionService:
@@ -70,125 +74,167 @@ class ExtractionService:
                 "OPENAI_API_KEY is not set. "
                 "Add it to your .env file to use AI extraction."
             )
-        self._client = OpenAI(api_key=settings.openai_api_key)
+        self._api_key = settings.openai_api_key
 
     # ── Public API ─────────────────────────────────────────────────────────────
 
     def run(self) -> dict:
         """
-        Process all jobs with extraction_status='pending'.
-
-        Commits every BATCH_SIZE jobs — a crash mid-run keeps the work already
-        done instead of rolling back everything.
+        Process all jobs with extraction_status='pending' using parallel async calls.
 
         Returns stats: {total_pending, processed, failed}.
         """
         stats: dict = {"total_pending": 0, "processed": 0, "failed": 0}
 
-        # Load the list of pending job IDs in one short query, then close
         with get_session() as session:
-            pending_ids: list[int] = [
-                row[0]
-                for row in session.query(Job.id)
+            rows = (
+                session.query(Job.id, Job.title, Job.description)
                 .filter(Job.extraction_status == "pending")
+                .order_by(Job.id)
                 .all()
-            ]
+            )
 
-        stats["total_pending"] = len(pending_ids)
-        logger.info("Found %d jobs pending AI extraction", len(pending_ids))
+        pending = [(r[0], r[1] or "", r[2] or "") for r in rows]
+        total   = len(pending)
+        stats["total_pending"] = total
 
-        for batch_start in range(0, len(pending_ids), BATCH_SIZE):
-            batch_ids = pending_ids[batch_start : batch_start + BATCH_SIZE]
-            self._process_batch(batch_ids, stats)
-            logger.info(
-                "Extraction progress %d/%d — processed: %d  failed: %d",
-                min(batch_start + BATCH_SIZE, len(pending_ids)),
-                len(pending_ids),
-                stats["processed"],
-                stats["failed"],
+        if total == 0:
+            logger.info("No pending jobs — nothing to extract")
+            return stats
+
+        logger.info("Found %d jobs pending AI extraction (concurrency=%d)", total, CONCURRENCY)
+        print(f"\n  Extracting {total:,} jobs with {CONCURRENCY} parallel workers...\n")
+
+        start_time = time.monotonic()
+
+        # Work through the list in chunks of COMMIT_EVERY; within each chunk
+        # we fire all API calls concurrently, then write the results to DB.
+        for chunk_start in range(0, total, COMMIT_EVERY):
+            chunk = pending[chunk_start : chunk_start + COMMIT_EVERY]
+
+            # Run async extraction for the whole chunk concurrently
+            results = asyncio.run(self._extract_chunk_async(chunk))
+
+            # Write results to DB in a single transaction
+            self._commit_chunk(results, stats)
+
+            done    = stats["processed"] + stats["failed"]
+            elapsed = time.monotonic() - start_time
+            rate    = done / max(elapsed, 0.001)
+            remaining_sec = (total - done) / max(rate, 0.001)
+            cost    = done * 0.00002
+
+            print(
+                f"  Job {done:>{len(str(total))}}/{total} | "
+                f"{rate:.1f} jobs/sec | "
+                f"~{remaining_sec / 60:.0f} min left | "
+                f"~${cost:.4f} spent"
             )
 
         return stats
 
-    # ── Internal ───────────────────────────────────────────────────────────────
+    # ── Async extraction ───────────────────────────────────────────────────────
 
-    def _process_batch(self, job_ids: list[int], stats: dict) -> None:
-        """Extract and commit one batch.  Each batch is its own transaction."""
+    async def _extract_chunk_async(
+        self, chunk: list[tuple[int, str, str]]
+    ) -> list[ExtractionResult]:
+        """Fire all jobs in `chunk` concurrently, bounded by CONCURRENCY."""
+        client    = AsyncOpenAI(api_key=self._api_key)
+        semaphore = asyncio.Semaphore(CONCURRENCY)
+
+        async def _one(job_id: int, title: str, desc: str) -> ExtractionResult:
+            # Skip trivially short descriptions
+            if len(desc.strip()) < MIN_DESC_LEN:
+                return ExtractionResult(job_id=job_id, failed=True)
+
+            async with semaphore:
+                for attempt in range(2):
+                    try:
+                        prompt = _PROMPT.format(
+                            title=title,
+                            description=desc[:3500],
+                        )
+                        response = await client.chat.completions.create(
+                            model="gpt-4o-mini",
+                            messages=[{"role": "user", "content": prompt}],
+                            response_format={"type": "json_object"},
+                            temperature=0,
+                            max_tokens=512,
+                        )
+                        raw  = response.choices[0].message.content or "{}"
+                        data = json.loads(raw)
+                        return ExtractionResult(
+                            job_id=job_id,
+                            skills=[s for s in data.get("skills", []) if isinstance(s, str)],
+                            tools=[t for t in data.get("tools",  []) if isinstance(t, str)],
+                            seniority=(
+                                data.get("seniority")
+                                if data.get("seniority") in VALID_SENIORITY else None
+                            ),
+                            remote_type=(
+                                data.get("remote_type")
+                                if data.get("remote_type") in VALID_REMOTE else None
+                            ),
+                            role_category=(
+                                data.get("role_category")
+                                if data.get("role_category") in VALID_CATEGORY else None
+                            ),
+                        )
+                    except RateLimitError:
+                        if attempt == 0:
+                            logger.warning("429 rate limit — waiting 30s then retrying")
+                            await asyncio.sleep(30)
+                        else:
+                            logger.warning("429 rate limit again — marking job %d failed", job_id)
+                            return ExtractionResult(job_id=job_id, failed=True)
+                    except Exception as exc:
+                        logger.warning("Extraction error for job %d: %s", job_id, exc)
+                        return ExtractionResult(job_id=job_id, failed=True)
+                return ExtractionResult(job_id=job_id, failed=True)
+
+        tasks   = [_one(job_id, title, desc) for job_id, title, desc in chunk]
+        results = await asyncio.gather(*tasks, return_exceptions=False)
+        await client.close()
+        return list(results)
+
+    # ── DB write ───────────────────────────────────────────────────────────────
+
+    def _commit_chunk(self, results: list[ExtractionResult], stats: dict) -> None:
+        """Apply all extraction results for one chunk in a single transaction."""
+        job_ids = [r.job_id for r in results]
+
         with get_session() as session:
-            jobs = session.query(Job).filter(Job.id.in_(job_ids)).all()
-            for job in jobs:
-                try:
-                    result = self._extract_one(job.title, job.description or "")
+            jobs_by_id = {
+                j.id: j
+                for j in session.query(Job).filter(Job.id.in_(job_ids)).all()
+            }
+            for result in results:
+                job = jobs_by_id.get(result.job_id)
+                if job is None:
+                    continue
+                if result.failed:
+                    job.extraction_status = "failed"
+                    stats["failed"] += 1
+                else:
                     self._apply(session, job, result)
                     job.extraction_status = "done"
                     stats["processed"] += 1
-                except Exception as exc:
-                    logger.warning(
-                        "Extraction failed for job %d ('%s'): %s",
-                        job.id, job.title, exc,
-                    )
-                    job.extraction_status = "failed"
-                    stats["failed"] += 1
-            # Session commits (or rolls back) here at the end of the `with` block
-
-    def _extract_one(self, title: str, description: str) -> ExtractionResult:
-        """Call GPT-4o-mini and parse the structured JSON response."""
-        prompt = _PROMPT.format(
-            title=title,
-            description=description[:3500],   # ~900 tokens safety cap
-        )
-        response = self._client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "user", "content": prompt}],
-            response_format={"type": "json_object"},
-            temperature=0,
-            max_tokens=512,
-        )
-        raw = response.choices[0].message.content or "{}"
-        data = json.loads(raw)
-
-        return ExtractionResult(
-            skills=[s for s in data.get("skills", []) if isinstance(s, str)],
-            tools=[t for t in data.get("tools", []) if isinstance(t, str)],
-            seniority=(
-                data.get("seniority")
-                if data.get("seniority") in VALID_SENIORITY
-                else None
-            ),
-            remote_type=(
-                data.get("remote_type")
-                if data.get("remote_type") in VALID_REMOTE
-                else None
-            ),
-            role_category=(
-                data.get("role_category")
-                if data.get("role_category") in VALID_CATEGORY
-                else None
-            ),
-        )
 
     @staticmethod
     def _apply(session, job: Job, result: ExtractionResult) -> None:
         """
         Write extraction results back to the job row and upsert skills into
         the job_skills join table.
-
-        Skills are stored in both:
-          - job.extracted_skills  (JSON list, for reference / GPT context)
-          - job_skills join table (so mention_count refresh picks them up)
         """
         job.extracted_skills = result.skills or None
         job.extracted_tools  = result.tools  or None
         job.role_category    = result.role_category
 
-        # Only backfill seniority/remote if regex didn't catch it
         if result.seniority and not job.seniority:
             job.seniority = result.seniority
         if result.remote_type and not job.remote_type:
             job.remote_type = result.remote_type
 
-        # Insert AI-extracted skills into job_skills so mention_count refresh works.
-        # Pre-fetch the set of skill_ids already linked to this job (regex-added).
         existing_skill_ids: set[int] = {
             link.skill_id for link in job.job_skills
         }
@@ -202,17 +248,15 @@ class ExtractionService:
             if not skill_name:
                 continue
 
-            # Case-insensitive lookup — normalise to existing canonical name
             skill = (
                 session.query(Skill)
                 .filter(func.lower(Skill.name) == skill_name.lower())
                 .first()
             )
             if not skill:
-                # New skill not in regex dictionary — create it
                 skill = Skill(name=skill_name, category="other", mention_count=0)
                 session.add(skill)
-                session.flush()  # get skill.id
+                session.flush()
 
             if skill.id not in existing_skill_ids:
                 session.add(JobSkill(job_id=job.id, skill_id=skill.id))

@@ -7,30 +7,23 @@ Filter state is preserved in session_state across page navigations.
 
 import math
 import re
+import urllib.parse
+from datetime import datetime, timezone
 
 import pandas as pd
 import streamlit as st
 from markupsafe import escape
 
-from jobeai.analytics.queries import get_jobs_filtered
+from jobeai.analytics.queries import get_jobs_filtered, available_countries, search_stats
+from jobeai.dashboard.utils import strip_html, get_flag
 from jobeai.dashboard.theme import (
     AMBER, BORDER, BORDER_ACT, CARD, CYAN, GREEN, INDIGO,
     PALETTE, ROSE, REMOTE_COLORS, SENIORITY_COLORS,
     TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    company_color,
 )
 
 PAGE_SIZE = 25
-
-# ── Skill lookup for badge extraction ─────────────────────────────────────────
-try:
-    from jobeai.processing.skill_extractor import SKILL_DICTIONARY as _SD
-    _SKILL_FLAT: dict[str, tuple[str, str]] = {
-        s.lower(): (s, cat)
-        for cat, skills in _SD.items()
-        for s in skills
-    }
-except Exception:
-    _SKILL_FLAT = {}
 
 # ── Filter state defaults ──────────────────────────────────────────────────────
 _DEFAULTS: dict = {
@@ -51,22 +44,19 @@ def _init_state() -> None:
 
 
 def _clear_filters() -> None:
-    """on_click callback: reset all filter keys to defaults."""
     for k, v in _DEFAULTS.items():
         st.session_state[k] = v
     st.session_state.pop("_filter_sig", None)
 
 
 def _apply_history(term: str) -> None:
-    """on_click callback: fill search bar from a history chip."""
-    st.session_state["browse_q"]   = term
+    st.session_state["browse_q"]    = term
     st.session_state["browse_page"] = 1
 
 
 # ── Safe field helpers ─────────────────────────────────────────────────────────
 
 def _s(val, fallback: str = "") -> str:
-    """Return val as a non-None string; use fallback for None/NaN."""
     if val is None:
         return fallback
     try:
@@ -75,53 +65,6 @@ def _s(val, fallback: str = "") -> str:
     except (TypeError, ValueError):
         pass
     return str(val).strip()
-
-
-def _salary_html(job) -> str:
-    """Render salary as HTML — handles all NULL combinations."""
-    try:
-        sal_min = job.get("salary_min")
-        sal_max = job.get("salary_max")
-        has_min = sal_min is not None and not pd.isna(sal_min) and float(sal_min) > 0
-        has_max = sal_max is not None and not pd.isna(sal_max) and float(sal_max) > 0
-    except (TypeError, ValueError):
-        has_min = has_max = False
-
-    if has_min and has_max:
-        return (
-            f'<span style="font-size:14px;font-weight:700;color:{GREEN};">'
-            f"${int(float(sal_min)):,}\u2013${int(float(sal_max)):,}</span>"
-        )
-    if has_max:
-        return (
-            f'<span style="font-size:13px;font-weight:600;color:{GREEN};">'
-            f"Up to ${int(float(sal_max)):,}</span>"
-        )
-    if has_min:
-        return (
-            f'<span style="font-size:13px;font-weight:600;color:{GREEN};">'
-            f"From ${int(float(sal_min)):,}</span>"
-        )
-    return f'<span style="font-size:12px;color:{TEXT_MUTED};">Salary not disclosed</span>'
-
-
-def _badge(text: str, color: str) -> str:
-    return (
-        f'<span style="font-size:11px;font-weight:600;color:{color};'
-        f"background:rgba(0,0,0,.3);border:1px solid {color}30;"
-        f'border-radius:20px;padding:2px 9px;margin-left:6px;">{text}</span>'
-    )
-
-
-def _circle(company: str) -> str:
-    initial = company[0].upper() if company else "?"
-    color   = PALETTE[abs(hash(company)) % len(PALETTE)]
-    return (
-        f'<div style="width:40px;height:40px;border-radius:10px;flex-shrink:0;'
-        f"background:{color}20;border:1px solid {color}40;"
-        f"display:flex;align-items:center;justify-content:center;"
-        f'font-size:15px;font-weight:800;color:{color};">{initial}</div>'
-    )
 
 
 def _hl(text: str, term: str) -> str:
@@ -139,136 +82,238 @@ def _hl(text: str, term: str) -> str:
     )
 
 
-def _skills_in_desc(description: str) -> list[tuple[str, str]]:
-    """Keyword-scan description for known skills; return up to 12 (name, category) pairs."""
-    if not description or not _SKILL_FLAT:
-        return []
-    desc_lower = description.lower()
-    found: list[tuple[str, str]] = []
-    seen: set[str] = set()
-    for lower_name, (name, cat) in _SKILL_FLAT.items():
-        if lower_name in seen:
-            continue
-        if re.search(rf"\b{re.escape(lower_name)}\b", desc_lower):
-            found.append((name, cat))
-            seen.add(lower_name)
-    return found[:12]
+# ── Time-ago helper ────────────────────────────────────────────────────────────
+
+def _time_ago(scraped) -> tuple[str, str]:
+    """Return (label, color) for a scraped_at timestamp."""
+    if not scraped:
+        return "", TEXT_MUTED
+    try:
+        if isinstance(scraped, str):
+            dt = datetime.fromisoformat(scraped.replace("Z", "+00:00"))
+        else:
+            dt = scraped
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        diff = datetime.now(timezone.utc) - dt
+        days  = diff.days
+        hours = diff.seconds // 3600
+        if days == 0 and hours < 1:
+            return "🟢 Just posted", "#10b981"
+        if days == 0:
+            return f"🟢 {hours}h ago", "#10b981"
+        if days <= 3:
+            return f"🟡 {days}d ago", "#f59e0b"
+        return f"{days}d ago", TEXT_MUTED
+    except Exception:
+        return "", TEXT_MUTED
 
 
-# ── Card rendering ─────────────────────────────────────────────────────────────
+# ── Premium job card ───────────────────────────────────────────────────────────
 
-_CAT_COLORS: dict[str, str] = {
-    "language":  INDIGO, "framework": CYAN,  "database": GREEN,
-    "cloud":     AMBER,  "devops":    ROSE,  "data":     "#a855f7",
-    "other":     TEXT_MUTED,
+_REMOTE_BADGES = {
+    "remote": ("🌍 Remote",  "rgba(16,185,129,0.10)", "#10b981"),
+    "hybrid": ("🏢 Hybrid",  "rgba(245,158,11,0.10)", "#f59e0b"),
+    "onsite": ("📍 On-site", "rgba(99,102,241,0.10)", "#a5b4fc"),
 }
 
-_FLAGS: dict[str, str] = {"US": "\U0001f1fa\U0001f1f8", "GB": "\U0001f1ec\U0001f1e7"}
+_SEN_COLORS = {
+    "intern":    "#6b7280",
+    "junior":    "#06b6d4",
+    "mid":       "#6366f1",
+    "senior":    "#10b981",
+    "staff":     "#f59e0b",
+    "principal": "#ef4444",
+    "lead":      "#a855f7",
+    "director":  "#f43f5e",
+}
 
 
-def _render_card(job, search_term: str = "") -> str:
-    title   = _s(job.get("title"),       "Untitled Position")
-    company = _s(job.get("company"),     "Unknown Company")
-    loc     = _s(job.get("location"),    "Location not specified")
-    sen     = _s(job.get("seniority"))
-    rem     = _s(job.get("remote_type"))
-    country = _s(job.get("country"))
-    desc    = _s(job.get("description"), "No description available.")
-    snippet = (desc[:220] + "\u2026") if len(desc) > 220 else desc
+def render_job_card(job: dict, search_term: str = "") -> str:
+    title    = _s(job.get("title"),      "Untitled Position")
+    company  = _s(job.get("company"),    "Unknown Company")
+    location = _s(job.get("location"))
+    country  = _s(job.get("country"))
+    remote   = _s(job.get("remote_type"))
+    seniority= _s(job.get("seniority"))
+    sal_min  = job.get("salary_min")
+    sal_max  = job.get("salary_max")
+    url      = _s(job.get("source_url"))
+    ai_done  = _s(job.get("extraction_status")) == "done"
+    scraped  = job.get("scraped_at")
 
-    badges = ""
-    if sen and sen.lower() not in ("", "none", "unspecified", "nan"):
-        badges += _badge(sen.title(), SENIORITY_COLORS.get(sen.lower(), TEXT_MUTED))
-    if rem and rem.lower() not in ("", "none", "unspecified", "nan"):
-        badges += _badge(rem.title(), REMOTE_COLORS.get(rem.lower(), TEXT_MUTED))
+    # Description snippet — already clean from DB, strip any residual
+    raw_desc = _s(job.get("description"))
+    desc     = strip_html(raw_desc, 180) if raw_desc else ""
 
-    flag = _FLAGS.get(country, "\U0001f310")
-    t    = _hl(title,   search_term)
-    co   = _hl(company, search_term)
-    loc_ = _hl(loc,     search_term)
-    snip = _hl(snippet, search_term)
+    # Skills from extracted_skills (JSON array column)
+    raw_skills = job.get("skills")
+    if isinstance(raw_skills, list):
+        skills = [s for s in raw_skills if isinstance(s, str) and s][:6]
+    else:
+        skills = []
 
-    return f"""
-    <div style="background:{CARD};border:1px solid {BORDER};border-radius:12px;
-                padding:18px 22px;margin-bottom:4px;transition:border-color 0.2s;"
-         onmouseover="this.style.borderColor='{BORDER_ACT}'"
-         onmouseout="this.style.borderColor='{BORDER}'">
-        <div style="display:flex;gap:14px;align-items:flex-start;">
-            {_circle(company)}
-            <div style="flex:1;min-width:0;">
-                <div style="display:flex;justify-content:space-between;
-                            align-items:flex-start;flex-wrap:wrap;gap:8px;">
-                    <div style="flex:1;min-width:0;">
-                        <p style="font-size:16px;font-weight:700;color:{TEXT_PRIMARY};
-                                   margin:0 0 4px;line-height:1.3;">{t}{badges}</p>
-                        <p style="font-size:13px;color:{TEXT_SECONDARY};margin:0;">
-                            <b style="color:{TEXT_PRIMARY};">{co}</b>
-                            &nbsp;&middot;&nbsp;{loc_}&nbsp;&middot;&nbsp;{flag}
-                        </p>
-                    </div>
-                    <div style="text-align:right;white-space:nowrap;flex-shrink:0;margin-left:8px;">
-                        {_salary_html(job)}
-                    </div>
-                </div>
-                <p style="font-size:13px;color:{TEXT_MUTED};margin:10px 0 0;line-height:1.65;
-                          border-left:2px solid {BORDER};padding-left:12px;">{snip}</p>
-            </div>
-        </div>
-    </div>"""
+    # Derived
+    color   = company_color(company)
+    initial = company[0].upper() if company else "?"
+    flag    = get_flag(country) if country else ""
 
+    # Salary
+    try:
+        has_min = sal_min is not None and not pd.isna(sal_min) and float(sal_min) > 0
+        has_max = sal_max is not None and not pd.isna(sal_max) and float(sal_max) > 0
+    except (TypeError, ValueError):
+        has_min = has_max = False
+
+    if has_min and has_max:
+        salary_str   = f"${int(float(sal_min))//1000}k – ${int(float(sal_max))//1000}k"
+        salary_color = "#10b981"
+    elif has_min:
+        salary_str   = f"From ${int(float(sal_min))//1000}k"
+        salary_color = "#10b981"
+    elif has_max:
+        salary_str   = f"Up to ${int(float(sal_max))//1000}k"
+        salary_color = "#10b981"
+    else:
+        salary_str   = "Salary not disclosed"
+        salary_color = "#484f58"
+
+    # Remote badge
+    r_info = _REMOTE_BADGES.get(remote.lower() if remote else "")
+    remote_html = (
+        f'<span style="font-size:11px;padding:2px 9px;'
+        f'background:{r_info[1]};color:{r_info[2]};'
+        f'border-radius:4px;font-weight:600;">{r_info[0]}</span>'
+    ) if r_info else ""
+
+    # Seniority badge
+    sen_color = _SEN_COLORS.get(seniority.lower(), "#484f58") if seniority else ""
+    seniority_html = (
+        f'<span style="font-size:11px;padding:2px 9px;'
+        f'background:rgba(0,0,0,0.35);color:{sen_color};'
+        f'border:1px solid {sen_color}40;'
+        f'border-radius:4px;font-weight:600;text-transform:capitalize;">'
+        f'{seniority}</span>'
+    ) if seniority and seniority.lower() not in ("", "none", "unknown", "nan", "unspecified") else ""
+
+    # Skill pills
+    skill_pills = ""
+    for skill in skills:
+        skill_pills += (
+            f'<span style="display:inline-block;'
+            f'background:rgba(99,102,241,0.10);'
+            f'border:1px solid rgba(99,102,241,0.22);'
+            f'color:#a5b4fc;border-radius:4px;'
+            f'padding:2px 8px;font-size:11px;margin:2px;font-weight:500;">'
+            f'{escape(skill)}</span>'
+        )
+    remaining = len(raw_skills) - 6 if isinstance(raw_skills, list) else 0
+    if remaining > 0:
+        skill_pills += (
+            f'<span style="color:#484f58;font-size:11px;margin-left:4px;">'
+            f'+{remaining} more</span>'
+        )
+
+    # AI analyzed badge
+    ai_badge = (
+        '<span style="font-size:10px;padding:2px 7px;'
+        'background:rgba(99,102,241,0.08);color:#6366f1;'
+        'border-radius:3px;font-weight:600;margin-left:6px;">'
+        '✦ AI analyzed</span>'
+    ) if ai_done else ""
+
+    # Time ago
+    time_str, time_color = _time_ago(scraped)
+
+    # Location display
+    loc_parts = []
+    if flag and country:
+        loc_parts.append(f"{flag} {country}")
+    elif location:
+        loc_parts.append(f"📍 {location[:35]}")
+    loc_display = " · ".join(loc_parts)
+
+    # Title with search highlight
+    t_hl  = _hl(title,   search_term)
+    co_hl = _hl(company, search_term)
+
+    # Apply button
+    apply_btn = (
+        f'<a href="{url}" target="_blank" style="'
+        f'display:inline-flex;align-items:center;gap:6px;'
+        f'padding:7px 16px;'
+        f'background:rgba(99,102,241,0.14);'
+        f'border:1px solid rgba(99,102,241,0.38);'
+        f'border-radius:6px;color:#a5b4fc;'
+        f'font-size:12px;font-weight:600;'
+        f'text-decoration:none;white-space:nowrap;">'
+        f'Apply Now →</a>'
+    ) if url else ""
+
+    # Description snippet with search highlight
+    desc_html = (
+        f'<p style="font-size:12px;color:#8b949e;margin:0 0 12px;'
+        f'line-height:1.6;display:-webkit-box;-webkit-line-clamp:2;'
+        f'-webkit-box-orient:vertical;overflow:hidden;">'
+        f'{_hl(desc, search_term)}</p>'
+    ) if desc and desc != "No description available" else ""
+
+    # Build as compact single-line HTML — multi-line indented strings trigger
+    # Streamlit's Markdown parser to treat 4-space-indented lines as code blocks.
+    return (
+        f'<div style="background:#0d1117;border:1px solid #21262d;border-radius:12px;'
+        f'padding:20px 22px;margin:6px 0;transition:border-color 0.15s,box-shadow 0.15s;"'
+        f' onmouseover="this.style.borderColor=\'#6366f1\';this.style.boxShadow=\'0 0 0 1px rgba(99,102,241,0.18)\'"'
+        f' onmouseout="this.style.borderColor=\'#21262d\';this.style.boxShadow=\'none\'">'
+        f'<div style="display:flex;gap:14px;align-items:flex-start;">'
+        # Company avatar
+        f'<div style="width:44px;height:44px;border-radius:10px;background:{color};min-width:44px;'
+        f'display:flex;align-items:center;justify-content:center;'
+        f'font-size:18px;font-weight:800;color:white;letter-spacing:-1px;">{initial}</div>'
+        # Main content
+        f'<div style="flex:1;min-width:0;">'
+        # Row 1: title + badges
+        f'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">'
+        f'<span style="font-size:16px;font-weight:700;color:#e6edf3;letter-spacing:-0.3px;">{t_hl}</span>'
+        f'{seniority_html}{ai_badge}'
+        f'</div>'
+        # Row 2: company · location · time
+        f'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">'
+        f'<a href="?company={urllib.parse.quote_plus(company)}" target="_self"'
+        f' style="font-size:13px;color:#c9d1d9;font-weight:600;text-decoration:none;">{co_hl}</a>'
+        + (f'<span style="color:#30363d">·</span><span style="font-size:12px;color:#8b949e;">{loc_display}</span>' if loc_display else '')
+        + (f'<span style="color:#30363d">·</span><span style="font-size:11px;color:{time_color};">{time_str}</span>' if time_str else '')
+        + '</div>'
+        # Row 3: salary + remote
+        f'<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">'
+        f'<span style="font-size:14px;font-weight:700;color:{salary_color};">💰 {salary_str}</span>'
+        f'{remote_html}</div>'
+        # Row 4: skill pills
+        + (f'<div style="margin-bottom:10px;">{skill_pills}</div>' if skill_pills else '')
+        # Row 5: description
+        + desc_html
+        # Row 6: apply button
+        + f'<div style="display:flex;justify-content:flex-end;">{apply_btn}</div>'
+        + '</div></div></div>'
+    )
+
+
+# ── Detail panel (full description on toggle) ──────────────────────────────────
 
 def _render_detail(job) -> None:
-    """Expander content: skill badges + full description + action buttons."""
-    url = _s(job.get("source_url"))
-
-    # Skill badges extracted from description
-    skills = _skills_in_desc(_s(job.get("description")))
-    if skills:
-        badge_html = " ".join(
-            f'<span style="font-size:11px;font-weight:600;'
-            f"color:{_CAT_COLORS.get(cat, TEXT_MUTED)};"
-            f"background:rgba(0,0,0,.35);"
-            f"border:1px solid {_CAT_COLORS.get(cat, TEXT_MUTED)}30;"
-            f'border-radius:20px;padding:3px 10px;">{name}</span>'
-            for name, cat in skills
-        )
-        st.markdown(
-            f'<div style="margin-bottom:12px;display:flex;flex-wrap:wrap;gap:6px;">'
-            f"{badge_html}</div>",
-            unsafe_allow_html=True,
-        )
-
-    # Full description (sub-expander)
-    full = _s(job.get("description"), "No description available.")
-    with st.expander("Full description", expanded=False):
-        st.markdown(
-            f'<p style="font-size:13px;color:{TEXT_SECONDARY};'
-            f'line-height:1.75;white-space:pre-wrap;">{escape(full)}</p>',
-            unsafe_allow_html=True,
-        )
-
-    # Action row
-    c1, c2, c3, _ = st.columns([1, 1, 2, 2])
-    job_id = str(job.get("id", abs(hash(url))))
-
-    with c1:
-        saved = st.session_state.get("saved_jobs", {})
-        if url and url in saved:
-            if st.button("\u2705 Saved", key=f"unsave_{job_id}", use_container_width=True):
-                del st.session_state["saved_jobs"][url]
-                st.rerun()
-        else:
-            if st.button("\U0001f4be Save", key=f"save_{job_id}", use_container_width=True):
-                st.session_state.setdefault("saved_jobs", {})[url] = dict(job)
-                st.rerun()
-
-    with c2:
-        if url:
-            st.link_button("View posting \u2192", url, use_container_width=True)
-
-    with c3:
-        if url:
-            st.code(url, language=None)
+    desc = strip_html(_s(job.get("description")), max_length=5000)
+    st.markdown(
+        f'<div style="border-top:1px solid {BORDER};margin:4px 0 12px;"></div>',
+        unsafe_allow_html=True,
+    )
+    full = desc or "No description available."
+    st.markdown(
+        f'<p style="font-size:10px;font-weight:700;color:{TEXT_MUTED};'
+        f'text-transform:uppercase;letter-spacing:0.07em;margin:0 0 8px;">Description</p>'
+        f'<p style="font-size:13px;color:{TEXT_SECONDARY};'
+        f'line-height:1.75;white-space:pre-wrap;margin:0;">{escape(full)}</p>',
+        unsafe_allow_html=True,
+    )
 
 
 # ── Main entry point ───────────────────────────────────────────────────────────
@@ -286,7 +331,6 @@ def render() -> None:
 
 
 def _render_inner() -> None:
-    from jobeai.dashboard.theme import page_header
     _init_state()
 
     st.title("🔍 Job Explorer")
@@ -306,24 +350,81 @@ def _render_inner() -> None:
                     use_container_width=True,
                 )
 
-    # ── Filter bar ────────────────────────────────────────────────────────────
+    # ── Smart search bar ──────────────────────────────────────────────────────
+    st.markdown("""
+<style>
+div[data-testid="stTextInput"] input {
+    background: #0d1117 !important;
+    border: 1px solid #30363d !important;
+    border-radius: 10px !important;
+    color: #e6edf3 !important;
+    font-size: 15px !important;
+    padding: 12px 16px !important;
+    height: 50px !important;
+}
+div[data-testid="stTextInput"] input:focus {
+    border-color: #6366f1 !important;
+    box-shadow: 0 0 0 3px rgba(99,102,241,0.15) !important;
+    outline: none !important;
+}
+div[data-testid="stTextInput"] input::placeholder {
+    color: #484f58 !important;
+}
+</style>
+""", unsafe_allow_html=True)
+
+    # Get total job count for placeholder
+    try:
+        from jobeai.analytics.queries import overview_metrics
+        _om = overview_metrics()
+        _total_jobs = _om.get("total_jobs", 0)
+    except Exception:
+        _total_jobs = 0
+
+    st.text_input(
+        label="",
+        placeholder=f"🔍  Search {_total_jobs:,} real jobs — title, company, skill, keyword…",
+        key="browse_q",
+        label_visibility="collapsed",
+    )
+
+    # ── Filter row ────────────────────────────────────────────────────────────
     with st.container():
-        r1c1, r1c2, r1c3 = st.columns([4, 1, 1])
+        r1c1, r1c2, r1c3, r1c4, r1c5 = st.columns([1, 1, 1, 1, 1])
         with r1c1:
-            st.text_input(
-                "Search",
-                key="browse_q",
-                placeholder="\U0001f50d  Title, company, location, keyword\u2026",
+            try:
+                _country_codes = available_countries()
+            except Exception:
+                _country_codes = ["US", "GB"]
+            _country_opts = ["All countries"] + [
+                f"{get_flag(c)} {c}" for c in _country_codes
+            ]
+            st.selectbox(
+                "Country", _country_opts, key="browse_country",
                 label_visibility="collapsed",
             )
         with r1c2:
             st.selectbox(
-                "Country",
-                ["All countries", "US", "GB"],
-                key="browse_country",
+                "Seniority",
+                ["All seniority", "intern", "junior", "mid", "senior", "lead", "staff", "principal", "director"],
+                key="browse_seniority",
                 label_visibility="collapsed",
             )
         with r1c3:
+            st.selectbox(
+                "Work type", ["All types", "remote", "hybrid", "onsite"],
+                key="browse_remote",
+                label_visibility="collapsed",
+            )
+        with r1c4:
+            st.selectbox(
+                "Salary",
+                ["Any salary", "Under $80k", "$80k \u2013 $120k",
+                 "$120k \u2013 $160k", "$160k+"],
+                key="browse_salary",
+                label_visibility="collapsed",
+            )
+        with r1c5:
             st.selectbox(
                 "Sort",
                 ["Newest first", "Salary: High \u2192 Low", "Salary: Low \u2192 High"],
@@ -331,40 +432,16 @@ def _render_inner() -> None:
                 label_visibility="collapsed",
             )
 
-        r2c1, r2c2, r2c3, r2c4 = st.columns([1, 1, 1, 1])
-        with r2c1:
-            st.selectbox(
-                "Seniority",
-                ["All seniority", "junior", "mid", "senior", "lead", "staff", "director"],
-                key="browse_seniority",
-            )
-        with r2c2:
-            st.selectbox(
-                "Work type",
-                ["All types", "remote", "hybrid", "onsite"],
-                key="browse_remote",
-            )
-        with r2c3:
-            st.selectbox(
-                "Salary",
-                ["Any salary", "Under $80k", "$80k \u2013 $120k",
-                 "$120k \u2013 $160k", "$160k+"],
-                key="browse_salary",
-            )
-        with r2c4:
-            st.button(
-                "\u2715  Clear filters",
-                on_click=_clear_filters,
-                use_container_width=True,
-            )
+    st.button("✕  Clear filters", on_click=_clear_filters)
 
     # ── Read current filter values ────────────────────────────────────────────
-    search   = _s(st.session_state.get("browse_q"))
-    country  = _s(st.session_state.get("browse_country"), "All countries")
-    sort_lbl = _s(st.session_state.get("browse_sort"),    "Newest first")
+    search    = _s(st.session_state.get("browse_q"))
+    _raw_country = _s(st.session_state.get("browse_country"), "All countries")
+    country   = _raw_country.split()[-1] if _raw_country not in ("All countries", "") else "All countries"
+    sort_lbl  = _s(st.session_state.get("browse_sort"),      "Newest first")
     seniority = _s(st.session_state.get("browse_seniority"), "All seniority")
-    remote   = _s(st.session_state.get("browse_remote"),  "All types")
-    salary_f = _s(st.session_state.get("browse_salary"),  "Any salary")
+    remote    = _s(st.session_state.get("browse_remote"),    "All types")
+    salary_f  = _s(st.session_state.get("browse_salary"),    "Any salary")
 
     sort_map = {
         "Newest first":              "newest",
@@ -373,7 +450,7 @@ def _render_inner() -> None:
     }
     sort_key = sort_map.get(sort_lbl, "newest")
 
-    # ── Detect filter change → reset to page 1 ────────────────────────────────
+    # Detect filter change → reset to page 1
     filter_sig = (search, country, sort_key, seniority, remote, salary_f)
     prev_sig   = st.session_state.get("_filter_sig")
     if prev_sig is not None and prev_sig != filter_sig:
@@ -410,10 +487,6 @@ def _render_inner() -> None:
     total_pages  = max(1, math.ceil(total / PAGE_SIZE))
     current_page = min(current_page, total_pages)
 
-    # ── Results header ─────────────────────────────────────────────────────────
-    st.divider()
-    col_count, col_pg, _ = st.columns([2, 1, 4])
-
     has_filters = (
         search
         or country != "All countries"
@@ -421,15 +494,51 @@ def _render_inner() -> None:
         or remote != "All types"
         or salary_f != "Any salary"
     )
+
+    # ── Results header ─────────────────────────────────────────────────────────
+    col_count, col_pg, _ = st.columns([3, 1, 3])
+
     with col_count:
-        if has_filters:
-            st.markdown(
-                f'<p style="font-size:13px;color:{TEXT_SECONDARY};margin:6px 0;">'
-                f'<b style="color:{TEXT_PRIMARY};">{total:,}</b> jobs match your filters</p>',
-                unsafe_allow_html=True,
-            )
-        else:
-            st.metric("Total Jobs", f"{total:,}")
+        label = "jobs match your filters" if has_filters else "jobs indexed"
+        st.markdown(
+            f'<p style="font-size:13px;color:{TEXT_SECONDARY};margin:6px 0 4px;">'
+            f'<b style="font-size:22px;font-weight:800;color:{TEXT_PRIMARY};">{total:,}</b>'
+            f'&nbsp;{label}</p>',
+            unsafe_allow_html=True,
+        )
+
+    # ── Smart search hints ────────────────────────────────────────────────────
+    if search and len(search.strip()) >= 2:
+        try:
+            hints = search_stats(search)
+            if hints and hints.get("count", 0) > 0:
+                med = hints.get("median_salary", 0)
+                co  = hints.get("top_company", "")
+                pills = []
+                if med and med > 0:
+                    pills.append(
+                        f'<span style="background:rgba(16,185,129,0.08);'
+                        f'border:1px solid rgba(16,185,129,0.25);'
+                        f'color:#10b981;border-radius:999px;'
+                        f'padding:3px 12px;font-size:12px;font-weight:600;">'
+                        f'💰 ${int(med) // 1000}k median salary</span>'
+                    )
+                if co:
+                    pills.append(
+                        f'<span style="background:rgba(99,102,241,0.08);'
+                        f'border:1px solid rgba(99,102,241,0.25);'
+                        f'color:#818cf8;border-radius:999px;'
+                        f'padding:3px 12px;font-size:12px;font-weight:600;">'
+                        f'🏢 {escape(str(co))} hiring most</span>'
+                    )
+                if pills:
+                    st.markdown(
+                        f'<div style="display:flex;gap:8px;flex-wrap:wrap;'
+                        f'margin:0 0 12px;">{"".join(pills)}</div>',
+                        unsafe_allow_html=True,
+                    )
+        except Exception:
+            pass
 
     if total == 0 or page_df.empty:
         st.warning(
@@ -453,11 +562,35 @@ def _render_inner() -> None:
     # ── Job cards ──────────────────────────────────────────────────────────────
     for i, (_, job) in enumerate(page_df.iterrows()):
         try:
-            st.markdown(_render_card(job, search_term=search), unsafe_allow_html=True)
-            with st.expander(
-                "\u25b8  Details \u00b7 Skills \u00b7 Save", expanded=False
-            ):
+            job_id = str(job.get("id", i))
+            url    = _s(job.get("source_url"))
+
+            st.markdown(
+                render_job_card(dict(job), search_term=search),
+                unsafe_allow_html=True,
+            )
+
+            # Save / unsave + full description toggle
+            btn_col1, btn_col2, _ = st.columns([1, 1, 5])
+            with btn_col1:
+                saved = st.session_state.get("saved_jobs", {})
+                if url and url in saved:
+                    if st.button("✅ Saved", key=f"unsave_{job_id}_{i}", use_container_width=True):
+                        del st.session_state["saved_jobs"][url]
+                        st.rerun()
+                else:
+                    if st.button("💾 Save", key=f"save_{job_id}_{i}", use_container_width=True):
+                        st.session_state.setdefault("saved_jobs", {})[url] = dict(job)
+                        st.rerun()
+            with btn_col2:
+                if st.button("Details ↓", key=f"vd_{job_id}_{i}", use_container_width=True):
+                    _k = f"desc_open_{job_id}"
+                    st.session_state[_k] = not st.session_state.get(_k, False)
+                    st.rerun()
+
+            if st.session_state.get(f"desc_open_{job_id}", False):
                 _render_detail(job)
+
         except Exception:
             st.warning("Could not render this job card.", icon="\u26a0\ufe0f")
 

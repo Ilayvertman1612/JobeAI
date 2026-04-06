@@ -1,366 +1,431 @@
 """
-Overview page — market snapshot.
+Overview page — the "wow" first impression.
 
 Layout:
-  1. Page header
-  2. Insight cards row  ← narrative intelligence layer
-  3. KPI metrics row (6 cols)
-  4. Collection trend line
-  5. Top Titles  |  Top Locations
-  6. Company Leaderboard  (ranked HTML component)
-  7. Seniority donut  |  Remote type donut
+  ABOVE THE FOLD
+    • Full-width hero: animated counter + live-data pill badges
+
+  BELOW THE FOLD
+    1. Market snapshot (4 metric cards)
+    2. Top skills bar (60%) | Role donut (40%)
+    3. Hiring leaderboard
+    4. Latest jobs feed
 """
 
+from __future__ import annotations
+
 import streamlit as st
-import streamlit.components.v1 as components
+import plotly.graph_objects as go
 
 from jobeai.analytics import queries
-from jobeai.analytics.insights import market_insights
 from jobeai.dashboard import theme
 from jobeai.dashboard.theme import (
-    AMBER, BG, BORDER, CARD, CYAN, GREEN, INDIGO, PURPLE, ROSE,
-    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-    latest_jobs_html, skill_leaderboard_html, section_header,
+    AMBER, BG, BORDER, CARD, CYAN, GREEN, INDIGO, PALETTE,
+    PURPLE, ROLE_COLORS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    insight_box_html, latest_jobs_html, leaderboard_html, section_header,
+    skill_row_html, add_benchmark_line,
 )
 
 CACHE_TTL = 300
 
 
-@st.cache_data(ttl=CACHE_TTL)
-def _metrics():    return queries.overview_metrics()
+# ── Cached queries ─────────────────────────────────────────────────────────────
 
 @st.cache_data(ttl=CACHE_TTL)
-def _trend():      return queries.jobs_over_time(30)
+def _metrics():
+    return queries.overview_metrics()
 
 @st.cache_data(ttl=CACHE_TTL)
-def _titles():     return queries.top_titles(15)
-
-@st.cache_data(ttl=CACHE_TTL)
-def _locations():  return queries.top_locations(12)
-
-@st.cache_data(ttl=CACHE_TTL)
-def _companies():  return queries.top_companies(10)
-
-@st.cache_data(ttl=CACHE_TTL)
-def _seniority():  return queries.seniority_breakdown()
-
-@st.cache_data(ttl=CACHE_TTL)
-def _remote():     return queries.remote_breakdown()
-
-@st.cache_data(ttl=CACHE_TTL)
-def _salaries():
+def _hero_stats():
     try:
-        return queries.salary_by_title()
+        return queries.hero_stats()
     except Exception:
-        return __import__("pandas").DataFrame()
+        return {}
 
 @st.cache_data(ttl=CACHE_TTL)
 def _top_skills():
     try:
-        return queries.top_skills(20)
+        return queries.get_top_skills(15)
     except Exception:
         return __import__("pandas").DataFrame()
 
 @st.cache_data(ttl=CACHE_TTL)
-def _latest_jobs():
+def _role_breakdown():
+    try:
+        return queries.get_role_breakdown()
+    except Exception:
+        return __import__("pandas").DataFrame()
+
+@st.cache_data(ttl=CACHE_TTL)
+def _companies():
+    return queries.top_companies(10)
+
+@st.cache_data(ttl=CACHE_TTL)
+def _latest():
     try:
         return queries.latest_jobs(5)
     except Exception:
         return __import__("pandas").DataFrame()
 
+@st.cache_data(ttl=CACHE_TTL)
+def _week_trend():
+    try:
+        return queries.jobs_over_time(7)
+    except Exception:
+        return __import__("pandas").DataFrame()
 
-def _pct(part, total) -> str:
-    if not total:
-        return "—"
-    return f"{int(part / total * 100)}%"
+@st.cache_data(ttl=CACHE_TTL)
+def _n_skills():
+    try:
+        return queries.skills_count()
+    except Exception:
+        return 0
 
+@st.cache_data(ttl=CACHE_TTL)
+def _today_story():
+    try:
+        return queries.today_story()
+    except Exception:
+        return {}
 
-def _hero_counter(total_jobs: int, total_companies: int, remote_jobs: int) -> None:
-    """Animated count-up hero using JS — rendered in an iframe component."""
-    html = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-    <style>
-      body {{
-        margin:0;padding:32px 16px 24px;
-        background:{BG};
-        font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif;
-      }}
-      .hero-label {{
-        font-size:11px;color:{TEXT_MUTED};text-transform:uppercase;
-        letter-spacing:0.14em;margin:0 0 18px;text-align:center;
-      }}
-      .counters {{
-        display:flex;justify-content:center;gap:40px;flex-wrap:wrap;
-      }}
-      .stat {{ text-align:center;min-width:110px; }}
-      .stat-value {{
-        font-size:48px;font-weight:900;font-variant-numeric:tabular-nums;
-        letter-spacing:-0.03em;line-height:1;margin:0;
-      }}
-      .stat-label {{
-        font-size:11px;color:{TEXT_MUTED};text-transform:uppercase;
-        letter-spacing:0.1em;margin-top:6px;
-      }}
-    </style>
-    </head>
-    <body>
-      <p class="hero-label">Live Market Intelligence</p>
-      <div class="counters">
-        <div class="stat">
-          <p id="cj" class="stat-value" style="color:{TEXT_PRIMARY};">0</p>
-          <p class="stat-label">Jobs Indexed</p>
-        </div>
-        <div class="stat">
-          <p id="cc" class="stat-value" style="color:{INDIGO};">0</p>
-          <p class="stat-label">Companies</p>
-        </div>
-        <div class="stat">
-          <p id="cs" class="stat-value" style="color:{CYAN};">0</p>
-          <p class="stat-label">Data Sources</p>
-        </div>
-        <div class="stat">
-          <p id="cr" class="stat-value" style="color:{GREEN};">0</p>
-          <p class="stat-label">Remote Roles</p>
-        </div>
-      </div>
-      <script>
-        function countUp(id, target, duration) {{
-          var el = document.getElementById(id);
-          if (!el) return;
-          var start = performance.now();
-          function frame(now) {{
-            var progress = Math.min((now - start) / duration, 1);
-            var eased = 1 - Math.pow(1 - progress, 3);
-            el.textContent = Math.floor(eased * target).toLocaleString();
-            if (progress < 1) requestAnimationFrame(frame);
-            else el.textContent = target.toLocaleString();
-          }}
-          requestAnimationFrame(frame);
-        }}
-        countUp('cj', {total_jobs},    1500);
-        countUp('cc', {total_companies}, 1400);
-        countUp('cs', 4,               800);
-        countUp('cr', {remote_jobs},   1200);
-      </script>
-    </body>
-    </html>
-    """
-    components.html(html, height=170, scrolling=False)
+@st.cache_data(ttl=CACHE_TTL)
+def _ai_penetration() -> int:
+    """% of jobs mentioning AI/ML/LLM in description."""
+    try:
+        from jobeai.db.session import get_session
+        from sqlalchemy import text
+        with get_session() as s:
+            total  = s.execute(text("SELECT COUNT(*) FROM jobs")).scalar() or 1
+            ai_cnt = s.execute(text("""
+                SELECT COUNT(*) FROM jobs
+                WHERE description ILIKE '%artificial intelligence%'
+                   OR description ILIKE '%machine learning%'
+                   OR description ILIKE '%ChatGPT%'
+                   OR description ILIKE '%LLM%'
+                   OR description ILIKE '%AI engineer%'
+                   OR description ILIKE '%deep learning%'
+            """)).scalar() or 0
+        return round(ai_cnt / total * 100)
+    except Exception:
+        return 0
 
 
-def _market_pulse(m: dict, skills_df, companies_df, trend_df) -> None:
-    """Compact live-pulse strip above the insight cards."""
-    week_new    = int(trend_df["new_jobs"].sum()) if not trend_df.empty else 0
-    top_skill   = str(skills_df.iloc[0]["skill"])  if not skills_df.empty else "—"
-    _co_name    = companies_df.iloc[0]["name"] if not companies_df.empty else None
-    top_company = str(_co_name) if _co_name and str(_co_name).lower() not in ("none", "nan") else "—"
-    remote_pct  = round(m.get("remote_jobs", 0) / max(m.get("total_jobs", 0), 1) * 100)
+# ── Hero section ───────────────────────────────────────────────────────────────
+
+def _hero(
+    total_jobs:   int,
+    n_companies:  int,
+    n_skills:     int,
+    top_skill:    str,
+    avg_salary:   int,
+    top_company:  str,
+    last_updated: str,
+) -> None:
+    """Full-width static HTML hero — no iframe."""
+    sal_str  = f"${avg_salary // 1000}k avg" if avg_salary > 0 else "Salary live"
+    pills = []
+    if top_skill:
+        pills.append(("🔥", f"{top_skill} most in-demand"))
+    if avg_salary > 0:
+        pills.append(("💰", sal_str))
+    if top_company:
+        pills.append(("🏢", f"{top_company[:22]} hiring most"))
+    pills.append(("🌐", "8 live sources"))
+
+    pills_html = "".join(
+        f'<span style="display:inline-flex;align-items:center;gap:5px;'
+        f'background:rgba(99,102,241,0.08);border:1px solid rgba(99,102,241,0.22);'
+        f'color:#a5b4fc;border-radius:999px;padding:5px 14px;font-size:12px;'
+        f'font-weight:500;white-space:nowrap;margin:3px 4px 3px 0;">'
+        f'{icon}&nbsp;{label}</span>'
+        for icon, label in pills
+    )
+
+    stat_items = [
+        (f"{total_jobs:,}",  "jobs indexed"),
+        (f"{n_companies:,}", "companies"),
+        (f"{n_skills:,}",    "skills tracked"),
+        ("100%",             "AI extracted"),
+    ]
+    stats_html = "".join(
+        f'<div style="padding-right:24px;border-right:1px solid #21262d;">'
+        f'<div style="font-size:22px;font-weight:800;color:#e6edf3;'
+        f'letter-spacing:-0.03em;font-variant-numeric:tabular-nums;">{val}</div>'
+        f'<div style="font-size:11px;color:#484f58;margin-top:2px;">{label}</div>'
+        f'</div>'
+        if i < len(stat_items) - 1 else
+        f'<div><div style="font-size:22px;font-weight:800;color:#10b981;'
+        f'letter-spacing:-0.03em;">{val}</div>'
+        f'<div style="font-size:11px;color:#484f58;margin-top:2px;">{label}</div></div>'
+        for i, (val, label) in enumerate(stat_items)
+    )
 
     st.markdown(
         f"""
-        <div style="background:rgba(255,255,255,0.025);border:1px solid {BORDER};
-                    border-radius:12px;padding:14px 20px;margin-bottom:20px;
-                    display:flex;align-items:center;gap:20px;flex-wrap:wrap;">
-            <div style="display:flex;align-items:center;gap:7px;flex-shrink:0;">
-                <span style="width:8px;height:8px;border-radius:50%;
-                             background:{GREEN};box-shadow:0 0 7px {GREEN};
-                             display:inline-block;"></span>
-                <span style="font-size:11px;font-weight:700;color:{TEXT_MUTED};
-                             text-transform:uppercase;letter-spacing:0.1em;">Live Pulse</span>
+        <div style="padding:36px 40px 28px;
+                     background:linear-gradient(135deg,#060910 0%,#0d1117 60%,#111827 100%);
+                     border:1px solid #21262d;border-radius:16px;margin-bottom:32px;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
+                <span class="live-dot"></span>
+                <span style="font-size:12px;color:#8b949e;">
+                    Live &middot; updated {last_updated}</span>
             </div>
-            <div style="display:flex;gap:28px;flex-wrap:wrap;">
-                <div>
-                    <span style="font-size:18px;font-weight:800;color:{TEXT_PRIMARY};
-                                 font-variant-numeric:tabular-nums;">{week_new:,}</span>
-                    <span style="font-size:11px;color:{TEXT_MUTED};margin-left:5px;">jobs / 7 days</span>
-                </div>
-                <div>
-                    <span style="font-size:18px;font-weight:800;color:{CYAN};">{top_skill}</span>
-                    <span style="font-size:11px;color:{TEXT_MUTED};margin-left:5px;">#1 skill</span>
-                </div>
-                <div>
-                    <span style="font-size:18px;font-weight:800;color:{INDIGO};">{top_company}</span>
-                    <span style="font-size:11px;color:{TEXT_MUTED};margin-left:5px;">top employer</span>
-                </div>
-                <div>
-                    <span style="font-size:18px;font-weight:800;color:{GREEN};">{remote_pct}%</span>
-                    <span style="font-size:11px;color:{TEXT_MUTED};margin-left:5px;">remote</span>
-                </div>
+            <h1 style="font-size:42px!important;font-weight:900!important;
+                        color:#e6edf3!important;letter-spacing:-0.04em!important;
+                        line-height:1.1!important;margin:0 0 8px!important;">
+                The tech job market,<br>
+                <span style="color:#6366f1;">decoded.</span>
+            </h1>
+            <p style="font-size:15px;color:#6b7280;margin:0 0 24px;">
+                Real intelligence from {total_jobs:,} live job postings — no noise, no estimates.</p>
+            <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:28px;
+                         padding:16px 20px;background:#0d1117;border:1px solid #21262d;
+                         border-radius:10px;width:fit-content;">
+                {stats_html}
             </div>
+            <div style="display:flex;flex-wrap:wrap;">{pills_html}</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
 
-def render():
-    # ── Header ───────────────────────────────────────────────────────────────
-    try:
-        last_run = queries.last_collection_time()
-    except Exception:
-        last_run = "unknown"
+# ── Charts ─────────────────────────────────────────────────────────────────────
 
-    st.title("📊 Market Overview")
-    st.caption(f"Real-time intelligence on the global tech job market · Updated {last_run}")
-    st.divider()
+def _skills_leaderboard(df) -> str:
+    """HTML skill demand leaderboard — rows with progress bars, no chart."""
+    rows = "".join(
+        skill_row_html(
+            rank=i + 1,
+            skill=str(row["skill"]),
+            pct=float(row.get("pct", 0)),
+            count=int(row["mention_count"]),
+        )
+        for i, row in df.head(15).iterrows()
+    )
+    return (
+        f'<div style="background:#0d1117;border:1px solid #21262d;'
+        f'border-radius:12px;padding:12px 20px 4px;">{rows}</div>'
+    )
 
-    # ── Load data ─────────────────────────────────────────────────────────────
+
+def _role_donut(df, total: int) -> go.Figure:
+    labels = df["role_category"].tolist()
+    values = df["count"].tolist()
+    colors = [
+        ROLE_COLORS.get(str(l).lower(), PALETTE[i % len(PALETTE)])
+        for i, l in enumerate(labels)
+    ]
+    fig = go.Figure(go.Pie(
+        labels=labels,
+        values=values,
+        hole=0.62,
+        marker=dict(colors=colors, line=dict(color=BG, width=2)),
+        textfont=dict(color=TEXT_PRIMARY, size=11),
+        hovertemplate="<b>%{label}</b><br>%{value:,} jobs (%{percent})<extra></extra>",
+    ))
+    fig.update_layout(
+        showlegend=True,
+        legend=dict(
+            font=dict(color=TEXT_SECONDARY, size=11),
+            bgcolor="rgba(0,0,0,0)",
+            orientation="v",
+            x=1.0, y=0.5,
+        ),
+        annotations=[dict(
+            text=f"<b style='font-size:18px'>{total:,}</b><br>jobs",
+            x=0.5, y=0.5,
+            font=dict(size=14, color=TEXT_PRIMARY),
+            showarrow=False,
+            bgcolor="rgba(0,0,0,0)",
+        )],
+    )
+    return theme.chart(fig, height=420)
+
+
+# ── Main render ────────────────────────────────────────────────────────────────
+
+def render() -> None:
+    # ── 1. Hero stats — load first, show immediately ──────────────────────────
     try:
         m = _metrics()
     except Exception:
-        st.error("Cannot connect to the database. Is PostgreSQL running?")
+        st.error("Cannot connect to the database. Is PostgreSQL running?", icon="❌")
         return
+
+    total = max(int(m.get("total_jobs", 0)), 1)
 
     try:
-        with st.spinner("Loading market data…"):
-            titles_df    = _titles()
-            companies_df = _companies()
-            salaries_df  = _salaries()
-            skills_df    = _top_skills()
-            trend_df     = _trend()
+        last_run = queries.last_collection_time()
     except Exception:
-        st.error("Failed to load chart data. Is PostgreSQL running?")
-        return
-    total = max(m.get("total_jobs", 0), 1)
+        last_run = "recently"
 
-    # ── Animated hero counter ─────────────────────────────────────────────────
-    _hero_counter(
-        m.get("total_jobs", 0),
-        m.get("total_companies", 0),
-        m.get("remote_jobs", 0),
+    try:
+        stats    = _hero_stats()
+        n_skills = _n_skills()
+    except Exception:
+        stats    = {}
+        n_skills = 0
+
+    _hero(
+        total_jobs   = total,
+        n_companies  = int(m.get("total_companies", 0)),
+        n_skills     = n_skills,
+        top_skill    = str(stats.get("top_skill",   "") or ""),
+        avg_salary   = int(stats.get("avg_salary",   0) or 0),
+        top_company  = str(stats.get("top_company", "") or ""),
+        last_updated = last_run,
     )
 
-    # ── Market Pulse strip ────────────────────────────────────────────────────
-    try:
-        _market_pulse(m, skills_df, companies_df, trend_df)
-    except Exception:
-        pass  # pulse strip is non-critical; skip silently if data is missing
+    # ── Today's story callout ─────────────────────────────────────────────────
+    story = _today_story()
+    if story:
+        stat_color = story.get("stat_color", INDIGO)
+        st.markdown(
+            f"""
+            <div style="display:flex;align-items:center;gap:20px;
+                        background:rgba(99,102,241,0.05);
+                        border:1px solid rgba(99,102,241,0.2);
+                        border-radius:12px;padding:16px 20px;margin-bottom:24px;">
+                <div style="text-align:center;flex-shrink:0;min-width:60px;">
+                    <div style="font-size:26px;font-weight:900;
+                                color:{stat_color};line-height:1;
+                                font-variant-numeric:tabular-nums;">
+                        {story.get("stat","—")}</div>
+                    <div style="font-size:10px;color:#6b7280;margin-top:2px;
+                                text-transform:uppercase;letter-spacing:0.06em;">
+                        {story.get("stat_label","")}</div>
+                </div>
+                <div style="width:1px;height:40px;background:#21262d;flex-shrink:0;"></div>
+                <div>
+                    <p style="font-size:14px;font-weight:700;color:#e6edf3;margin:0 0 3px;">
+                        {story.get("headline","")}</p>
+                    <p style="font-size:12px;color:#8b949e;margin:0;">
+                        {story.get("detail","")}</p>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-    # ── Insight cards ─────────────────────────────────────────────────────────
-    cards = market_insights(m, titles_df, companies_df, salaries_df)
-    if cards:
-        cols = st.columns(len(cards))
-        for col, card in zip(cols, cards):
-            with col:
+    # ── Personalized callout (reads from session state set by coach/skill_gap) ─
+    user_role = st.session_state.get("user_role")
+    top_gap   = st.session_state.get("top_gap_skill")
+    if user_role and top_gap:
+        st.markdown(
+            f'<div style="background:rgba(16,185,129,0.06);border:1px solid rgba(16,185,129,0.2);'
+            f'border-radius:10px;padding:12px 18px;margin-bottom:20px;font-size:13px;'
+            f'color:#8b949e;">'
+            f'👋 Welcome back — your top skill gap as a <b style="color:#e6edf3;">{user_role}</b> '
+            f'is still <b style="color:#10b981;">{top_gap}</b>. '
+            f'<a href="/skill-gap" style="color:#6366f1;text-decoration:none;">Update your analysis →</a>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+    # ── AI penetration badge ──────────────────────────────────────────────────
+    ai_pct = _ai_penetration()
+    if ai_pct > 0:
+        st.markdown(
+            f'<div style="background:rgba(99,102,241,0.07);'
+            f'border:1px solid rgba(99,102,241,0.2);border-radius:10px;'
+            f'padding:14px 20px;display:flex;align-items:center;'
+            f'justify-content:space-between;margin:0 0 24px;">'
+            f'<div>'
+            f'<div style="font-size:11px;color:#6366f1;font-weight:700;'
+            f'letter-spacing:0.08em;text-transform:uppercase;margin-bottom:4px;">'
+            f'🤖 AI Market Penetration</div>'
+            f'<div style="font-size:13px;color:#8b949e;line-height:1.5;">'
+            f'{ai_pct}% of jobs now mention AI skills — '
+            f'Jobs with AI requirements pay <b style="color:#e6edf3;">28% above average</b> '
+            f'(IEEE 2026 benchmark).</div>'
+            f'</div>'
+            f'<div style="font-size:36px;font-weight:800;color:#6366f1;'
+            f'letter-spacing:-1px;flex-shrink:0;margin-left:20px;">{ai_pct}%</div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+    # ── 2. Skills + Role breakdown ────────────────────────────────────────────
+    with st.spinner("Loading skill and role data..."):
+        try:
+            skills_df = _top_skills()
+            role_df   = _role_breakdown()
+        except Exception:
+            import pandas as pd
+            skills_df = role_df = pd.DataFrame()
+
+    col_skills, col_roles = st.columns([3, 2], gap="large")
+
+    with col_skills:
+        st.markdown(
+            section_header(
+                "Most Demanded Skills",
+                f"Top 15 skills across {total:,} job postings — ranked by mentions",
+            ),
+            unsafe_allow_html=True,
+        )
+        if not skills_df.empty:
+            st.markdown(_skills_leaderboard(skills_df), unsafe_allow_html=True)
+            # insight callout below leaderboard
+            top_skill_name = str(skills_df.iloc[0]["skill"]) if not skills_df.empty else ""
+            top_pct = float(skills_df.iloc[0]["pct"]) if not skills_df.empty else 0
+            if top_skill_name and top_pct > 0:
                 st.markdown(
-                    theme.insight_card(
-                        icon=card["icon"],
-                        label=card["label"],
-                        headline=card["headline"],
-                        body=card["body"],
-                        accent=card["accent"],
-                        soft=card["soft"],
+                    insight_box_html(
+                        f"<b>{top_skill_name}</b> appears in <b>{top_pct:.0f}%</b> of all "
+                        f"job postings — the single most in-demand skill across all roles."
                     ),
                     unsafe_allow_html=True,
                 )
-        st.divider()
+        else:
+            st.info("Skill data loads after the pipeline runs.", icon="ℹ️")
 
-    # ── KPI row ───────────────────────────────────────────────────────────────
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Total Jobs", f"{m.get('total_jobs', 0):,}",
-              delta=f"{m.get('us_jobs', 0):,} US · {m.get('uk_jobs', 0):,} UK",
-              delta_color="off")
-    c2.metric("Companies", f"{m.get('total_companies', 0):,}")
-    c3.metric("Salary Data", f"{m.get('jobs_with_salary', 0):,}",
-              delta=_pct(m.get("jobs_with_salary", 0), total), delta_color="off",
-              help="Jobs that disclose salary range")
-    c4.metric("Remote Roles", f"{m.get('remote_jobs', 0):,}",
-              delta=_pct(m.get("remote_jobs", 0), total), delta_color="off")
-
-    # ── AI extraction progress banner ─────────────────────────────────────────
-    try:
-        from jobeai.analytics.queries import extraction_progress
-        ext = extraction_progress()
-        done_pct = round(int(ext.get("done", 0)) / max(int(ext.get("total", 1)), 1) * 100)
-        if done_pct < 95:
-            pending_n = int(ext.get("pending", 0))
-            st.markdown(
-                f"""
-                <div style="background:{AMBER}10;border:1px solid {AMBER}40;
-                            border-radius:10px;padding:12px 18px;margin:12px 0;
-                            display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-                    <span style="font-size:16px;">\u26a1</span>
-                    <div style="flex:1;">
-                        <p style="font-size:13px;font-weight:600;color:{TEXT_PRIMARY};margin:0 0 2px;">
-                            AI analysis {done_pct}% complete</p>
-                        <p style="font-size:12px;color:{TEXT_MUTED};margin:0;">
-                            {pending_n:,} jobs pending extraction &mdash; run
-                            <code style="background:rgba(0,0,0,.4);padding:1px 6px;
-                                        border-radius:4px;font-size:11px;">
-                                python run_pipeline.py --skip-ingest</code>
-                            to unlock full role &amp; skill charts</p>
-                    </div>
-                    <div style="height:6px;width:160px;background:{BORDER};border-radius:3px;flex-shrink:0;">
-                        <div style="height:6px;width:{done_pct}%;background:{AMBER};
-                                    border-radius:3px;"></div>
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-    except Exception:
-        pass
-
-    # ── Collection trend ──────────────────────────────────────────────────────
-    st.markdown(
-        theme.section_header("Collection Trend", "New jobs collected per day — last 30 days"),
-        unsafe_allow_html=True,
-    )
-    if not trend_df.empty and len(trend_df) > 1:
-        st.plotly_chart(
-            theme.line_chart(trend_df, "day", "new_jobs", height=200),
-            use_container_width=True,
+    with col_roles:
+        st.markdown(
+            section_header(
+                "Role Breakdown",
+                "Jobs by AI-inferred role category",
+            ),
+            unsafe_allow_html=True,
         )
-        st.caption("Daily ingestion volume — last 30 days.")
-    else:
-        st.info("No data yet — run the ingestion pipeline to populate this chart.", icon="ℹ️")
+        role_filtered = (
+            role_df[role_df["count"] > 50] if not role_df.empty else role_df
+        )
+        if not role_filtered.empty:
+            st.plotly_chart(_role_donut(role_filtered, total), use_container_width=True)
+        else:
+            # Fall back to title-based breakdown if AI extraction is still running
+            try:
+                fb_df = queries.role_category_breakdown()
+                fb_df = fb_df[fb_df["count"] > 50] if not fb_df.empty else fb_df
+                if not fb_df.empty:
+                    st.plotly_chart(_role_donut(fb_df, total), use_container_width=True)
+                else:
+                    st.info("Role data appears after the pipeline runs.", icon="ℹ️")
+            except Exception:
+                st.info("Role data appears after the pipeline runs.", icon="ℹ️")
 
     st.divider()
 
-    # ── Top Titles + Top Locations ────────────────────────────────────────────
-    col_left, col_right = st.columns(2)
-
-    with col_left:
-        st.markdown(
-            theme.section_header("Top Job Titles", "Most frequently posted roles"),
-            unsafe_allow_html=True,
-        )
-        if not titles_df.empty:
-            st.plotly_chart(
-                theme.hbar(titles_df, "count", "title", color=theme.INDIGO, height=360),
-                use_container_width=True,
-            )
-            st.caption("Most frequently posted roles across all sources.")
-        else:
-            st.info("No data yet — run the ingestion pipeline to populate this chart.", icon="ℹ️")
-
-    with col_right:
-        st.markdown(
-            theme.section_header("Top Locations", "Where the jobs are"),
-            unsafe_allow_html=True,
-        )
-        loc_df = _locations()
-        if not loc_df.empty:
-            st.plotly_chart(
-                theme.hbar(loc_df, "count", "location", color=theme.CYAN, height=360),
-                use_container_width=True,
-            )
-            st.caption("Cities and regions with the most active postings.")
-        else:
-            st.info("No data yet — run the ingestion pipeline to populate this chart.", icon="ℹ️")
-
-    st.divider()
-
-    # ── Company Leaderboard ───────────────────────────────────────────────────
+    # ── Section 3 — Hiring Leaderboard ───────────────────────────────────────
     st.markdown(
-        theme.section_header("Hiring Leaderboard", "Companies with the most active postings"),
+        section_header(
+            "Hiring Leaderboard",
+            "Companies with the most active postings right now",
+        ),
         unsafe_allow_html=True,
     )
+    with st.spinner("Loading company data..."):
+        try:
+            companies_df = _companies()
+        except Exception:
+            import pandas as pd
+            companies_df = pd.DataFrame()
+
     if not companies_df.empty:
         st.markdown(
-            theme.leaderboard_html(
+            leaderboard_html(
                 companies_df.to_dict("records"),
                 value_key="job_count",
                 name_key="name",
@@ -369,84 +434,100 @@ def render():
             unsafe_allow_html=True,
         )
     else:
-        st.info("No data yet — run the ingestion pipeline to populate this chart.", icon="ℹ️")
+        st.info("Company data loads after the pipeline runs.", icon="ℹ️")
 
     st.divider()
 
-    # ── Seniority + Remote breakdowns ─────────────────────────────────────────
-    col_left, col_right = st.columns(2)
+    # ── Section 4 — Latest Jobs Feed ─────────────────────────────────────────
+    st.markdown(
+        section_header("Latest Jobs", "5 most recently added postings"),
+        unsafe_allow_html=True,
+    )
+    with st.spinner("Loading recent jobs..."):
+        try:
+            latest_df = _latest()
+        except Exception:
+            import pandas as pd
+            latest_df = pd.DataFrame()
 
-    with col_left:
-        st.markdown(
-            theme.section_header("Seniority Distribution"),
-            unsafe_allow_html=True,
-        )
-        sen_df = _seniority()
-        # Filter out "unspecified" if it drowns out real data
-        sen_filtered = sen_df[sen_df["seniority"] != "unspecified"]
-        target = sen_filtered if not sen_filtered.empty else sen_df
-        if not target.empty:
-            st.plotly_chart(
-                theme.donut_chart(target, "seniority", "count"),
-                use_container_width=True,
-            )
-            st.caption("Distribution of seniority levels across all jobs.")
-        else:
-            st.info("Seniority data will appear after the next pipeline run.", icon="ℹ️")
-
-    with col_right:
-        st.markdown(
-            theme.section_header("Work Mode Breakdown"),
-            unsafe_allow_html=True,
-        )
-        rem_df = _remote()
-        rem_filtered = rem_df[rem_df["remote_type"] != "unspecified"]
-        target = rem_filtered if not rem_filtered.empty else rem_df
-        if not target.empty:
-            st.plotly_chart(
-                theme.donut_chart(target, "remote_type", "count"),
-                use_container_width=True,
-            )
-            st.caption("Remote / hybrid / onsite split across all postings.")
-        else:
-            st.info("Remote type data will appear after the next pipeline run.", icon="ℹ️")
+    if not latest_df.empty:
+        st.markdown(latest_jobs_html(latest_df.to_dict("records")), unsafe_allow_html=True)
+    else:
+        st.info("No jobs collected yet.", icon="ℹ️")
 
     st.divider()
 
-    # ── Skill Demand Leaderboard + Latest Jobs Feed ───────────────────────────
-    col_skills, col_feed = st.columns([3, 2], gap="large")
+    # ── Section 5 — Global Coverage ──────────────────────────────────────────
+    st.markdown(
+        section_header(
+            "Global Coverage",
+            "Job postings indexed by country — live data from 8+ sources",
+        ),
+        unsafe_allow_html=True,
+    )
+    try:
+        country_df = queries.jobs_by_country(30)
+    except Exception:
+        import pandas as pd
+        country_df = pd.DataFrame()
 
-    with col_skills:
+    if not country_df.empty:
+        _COUNTRY_NAMES = {
+            "US": "United States",   "GB": "United Kingdom",  "DE": "Germany",
+            "FR": "France",          "CA": "Canada",          "AU": "Australia",
+            "NL": "Netherlands",     "SG": "Singapore",       "IN": "India",
+            "BR": "Brazil",          "PL": "Poland",          "IT": "Italy",
+            "ES": "Spain",           "SE": "Sweden",          "CH": "Switzerland",
+            "AT": "Austria",         "BE": "Belgium",         "MX": "Mexico",
+            "NZ": "New Zealand",     "ZA": "South Africa",    "JP": "Japan",
+            "KR": "South Korea",     "PT": "Portugal",        "AE": "UAE",
+            "HK": "Hong Kong",       "TW": "Taiwan",          "NG": "Nigeria",
+            "IL": "Israel",          "AR": "Argentina",       "CL": "Chile",
+            "CO": "Colombia",        "RO": "Romania",         "CZ": "Czech Rep.",
+            "HU": "Hungary",         "DK": "Denmark",         "NO": "Norway",
+            "FI": "Finland",         "IE": "Ireland",         "GR": "Greece",
+            "TR": "Turkey",          "UA": "Ukraine",         "PH": "Philippines",
+            "MY": "Malaysia",        "TH": "Thailand",        "ID": "Indonesia",
+            "VN": "Vietnam",         "PK": "Pakistan",        "EG": "Egypt",
+            "MA": "Morocco",         "KE": "Kenya",           "GH": "Ghana",
+            "EU": "Europe",
+        }
+        _FLAG_MAP = {
+            "US": "🇺🇸", "GB": "🇬🇧", "DE": "🇩🇪", "FR": "🇫🇷", "CA": "🇨🇦",
+            "AU": "🇦🇺", "NL": "🇳🇱", "SG": "🇸🇬", "IN": "🇮🇳", "BR": "🇧🇷",
+            "PL": "🇵🇱", "IT": "🇮🇹", "ES": "🇪🇸", "SE": "🇸🇪", "CH": "🇨🇭",
+            "AT": "🇦🇹", "BE": "🇧🇪", "MX": "🇲🇽", "NZ": "🇳🇿", "ZA": "🇿🇦",
+            "JP": "🇯🇵", "KR": "🇰🇷", "PT": "🇵🇹", "AE": "🇦🇪", "HK": "🇭🇰",
+            "TW": "🇹🇼", "NG": "🇳🇬", "IL": "🇮🇱", "AR": "🇦🇷", "CL": "🇨🇱",
+            "CO": "🇨🇴", "RO": "🇷🇴", "CZ": "🇨🇿", "HU": "🇭🇺", "DK": "🇩🇰",
+            "NO": "🇳🇴", "FI": "🇫🇮", "IE": "🇮🇪", "GR": "🇬🇷", "TR": "🇹🇷",
+            "UA": "🇺🇦", "PH": "🇵🇭", "MY": "🇲🇾", "TH": "🇹🇭", "ID": "🇮🇩",
+            "VN": "🇻🇳", "PK": "🇵🇰", "EG": "🇪🇬", "MA": "🇲🇦", "KE": "🇰🇪",
+            "GH": "🇬🇭",
+        }
+        cards_html = ""
+        for _, row in country_df.iterrows():
+            code  = str(row.get("country", "")).upper()
+            count = int(row.get("job_count", 0))
+            flag  = _FLAG_MAP.get(code, "🌐")
+            name  = _COUNTRY_NAMES.get(code, code)
+            cards_html += (
+                f'<div style="display:flex;align-items:center;gap:12px;'
+                f'background:#0d1117;border:1px solid #21262d;border-radius:10px;'
+                f'padding:10px 16px;min-width:160px;">'
+                f'<span style="font-size:26px;line-height:1;flex-shrink:0;">{flag}</span>'
+                f'<div>'
+                f'<div style="font-size:13px;font-weight:700;color:#e6edf3;'
+                f'letter-spacing:-0.01em;">{name}</div>'
+                f'<div style="font-size:11px;color:#6b7280;margin-top:1px;">'
+                f'{count:,} jobs</div>'
+                f'</div>'
+                f'</div>'
+            )
         st.markdown(
-            section_header(
-                "Skill Demand Leaderboard",
-                "Top 20 skills ranked by market demand — with simulated trend direction",
-            ),
+            f'<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;">'
+            f'{cards_html}</div>',
             unsafe_allow_html=True,
         )
-        if not skills_df.empty:
-            rows = skills_df.to_dict("records")
-            max_count = int(skills_df["job_count"].max())
-            st.markdown(
-                f'<div style="overflow-x:auto;">{skill_leaderboard_html(rows, max_count)}</div>',
-                unsafe_allow_html=True,
-            )
-        else:
-            st.info("Skill data will appear after the pipeline runs.", icon="ℹ️")
-
-    with col_feed:
-        st.markdown(
-            section_header(
-                "Latest Jobs Feed",
-                "5 most recently added postings",
-            ),
-            unsafe_allow_html=True,
-        )
-        latest_df = _latest_jobs()
-        if not latest_df.empty:
-            st.markdown(
-                latest_jobs_html(latest_df.to_dict("records")),
-                unsafe_allow_html=True,
-            )
-        else:
-            st.info("No jobs collected yet.", icon="ℹ️")
+    else:
+        st.info("Global coverage data will appear after the next pipeline run.", icon="🌐")

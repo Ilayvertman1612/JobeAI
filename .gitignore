@@ -29,3 +29,11 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Claude Code local settings
+.claude/
+
+# Misc runtime files
+last_batch_id.txt
+*_log.txt
+claude.md.txt

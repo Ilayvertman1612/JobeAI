@@ -138,7 +138,12 @@ def _render_inner() -> None:
     )
 
     for rank, (_, row) in enumerate(df.head(10).iterrows(), start=1):
-        st.markdown(
-            company_card_html(row.to_dict(), rank),
-            unsafe_allow_html=True,
-        )
+        with st.container(border=False):
+            card_col, btn_col = st.columns([6, 1])
+            with card_col:
+                st.markdown(company_card_html(row.to_dict(), rank), unsafe_allow_html=True)
+            with btn_col:
+                company_name = str(row.get("name", ""))
+                if st.button("View →", key=f"cp_{rank}_{company_name}", use_container_width=True):
+                    st.query_params["company"] = company_name
+                    st.rerun()

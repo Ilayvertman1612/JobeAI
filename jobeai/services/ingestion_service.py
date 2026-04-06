@@ -51,7 +51,8 @@ class IngestionService:
             with get_session() as session:
                 for raw in batch:
                     try:
-                        saved = self._persist_one(session, raw)
+                        with session.begin_nested():  # SAVEPOINT per job
+                            saved = self._persist_one(session, raw)
                         if saved:
                             stats["saved"] += 1
                         else:
@@ -85,29 +86,42 @@ class IngestionService:
             session.flush()  # get company.id before creating job
 
         # Enrich fields
-        title     = normalize_title(raw.title)
-        location  = normalize_location(raw.location)
-        seniority = extract_seniority(raw.title, raw.description)
+        title     = normalize_title(raw.title)[:255]
+        location  = normalize_location(raw.location)[:255]
+        # Prefer source-provided seniority (e.g. Muse levels) over regex fallback
+        seniority = raw.seniority or extract_seniority(raw.title, raw.description)
         remote    = extract_remote_type(raw.title, raw.description)
 
         job = Job(
-            title       = title,
-            company_id  = company.id,
-            location    = location,
-            description = raw.description,
-            salary_min  = raw.salary_min,
-            salary_max  = raw.salary_max,
-            seniority   = seniority,
-            remote_type = remote,
-            posted_date = raw.posted_date,
-            source      = raw.source,
-            source_url  = raw.source_url,
+            title         = title,
+            company_id    = company.id,
+            location      = location,
+            description   = raw.description,
+            salary_min    = raw.salary_min,
+            salary_max    = raw.salary_max,
+            seniority     = seniority,
+            remote_type   = remote,
+            posted_date   = raw.posted_date,
+            source        = raw.source,
+            source_url    = raw.source_url,
+            role_category = raw.role_category,
         )
         session.add(job)
         session.flush()  # get job.id before inserting skills
 
-        # Extract and link skills
+        # Extract and link skills via regex dictionary
         self._attach_skills(session, job, raw.description)
+        session.flush()  # flush skill links so _attach_tags can see them via job.job_skills
+
+        # Link explicit API tags (e.g. Arbeitnow) — richer than regex alone
+        api_tags = [t for t in raw.extra.get("tags", []) if isinstance(t, str) and t.strip()]
+        if api_tags:
+            self._attach_tags(session, job, api_tags)
+            job.extraction_status = "tags_extracted"
+
+        # Override remote_type if the source API explicitly flags it
+        if raw.extra.get("is_remote") and not job.remote_type:
+            job.remote_type = "remote"
 
         return True
 
@@ -126,3 +140,25 @@ class IngestionService:
 
             link = JobSkill(job_id=job.id, skill_id=skill.id)
             session.add(link)
+
+    @staticmethod
+    def _attach_tags(session, job: Job, tags: list[str]) -> None:
+        """Link explicit API tag strings directly to job_skills (case-insensitive upsert)."""
+        from sqlalchemy import func
+        existing_skill_ids: set[int] = {link.skill_id for link in job.job_skills}
+        for tag in tags:
+            tag = tag.strip()
+            if not tag:
+                continue
+            skill = (
+                session.query(Skill)
+                .filter(func.lower(Skill.name) == tag.lower())
+                .first()
+            )
+            if not skill:
+                skill = Skill(name=tag, category="other")
+                session.add(skill)
+                session.flush()
+            if skill.id not in existing_skill_ids:
+                session.add(JobSkill(job_id=job.id, skill_id=skill.id))
+                existing_skill_ids.add(skill.id)

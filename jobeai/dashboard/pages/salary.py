@@ -1,253 +1,702 @@
 """
-Salary Insights page.
+Salary Insights — premium compensation intelligence.
+
+Answers ONE question clearly: "What should someone in tech be earning right now?"
 
 Layout:
-  1. Page header
-  2. KPI strip  (avg mid salary, coverage %, top role, top pay ceiling)
-  3. Salary range bands chart  (min → max per role)
-  4. Histogram  |  Country comparison
-  5. Full sortable salary table
+  1. Salary by seniority (range bars + insight callout)
+  2. Skills that pay more (demand-vs-salary scatter with quadrants)
+  3. Salary by role (horizontal bars, AI-extracted categories)
+  4. Salary by title (detailed table)
+  5. Personal salary calculator
 """
 
-import pandas as pd
-import streamlit as st
+from __future__ import annotations
 
-from jobeai.dashboard.utils import safe_int
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
 
 from jobeai.analytics import queries
 from jobeai.dashboard import theme
-
+from jobeai.dashboard.theme import (
+    AMBER, BORDER, CARD, CATEGORY_COLORS, CYAN, GREEN, INDIGO,
+    PALETTE, PURPLE, ROSE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    section_header, add_benchmark_line, add_quadrant_labels,
+)
 CACHE_TTL = 300
 
+# Canonical seniority order (junior → principal)
+_SENIORITY_ORDER = ["intern", "junior", "mid", "senior", "lead", "staff", "principal", "director"]
+_SENIORITY_COLORS = {
+    "intern":    "#6b7280",
+    "junior":    CYAN,
+    "mid":       INDIGO,
+    "senior":    GREEN,
+    "lead":      AMBER,
+    "staff":     AMBER,
+    "principal": PURPLE,
+    "director":  ROSE,
+}
+
+
+def _hex_rgba(hex_color: str, alpha: float) -> str:
+    """Convert a 6-digit hex color to an rgba() string."""
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return f"rgba({r},{g},{b},{alpha})"
+
+
+# ── Cached queries ─────────────────────────────────────────────────────────────
 
 @st.cache_data(ttl=CACHE_TTL)
-def _salaries():   return queries.salary_by_title(min_postings=1)
+def _by_seniority():
+    try:
+        return queries.get_salary_by_seniority()
+    except Exception:
+        return pd.DataFrame()
 
 @st.cache_data(ttl=CACHE_TTL)
-def _country():    return queries.salary_by_country()
+def _skill_impact():
+    try:
+        rows = queries.get_skill_salary_impact(limit=30)
+        if not rows:
+            return pd.DataFrame()
+        return pd.DataFrame([
+            {
+                "skill":      r["skill"],
+                "job_count":  int(r["job_count"]),
+                "avg_salary": float(r["avg_salary"]),
+                "category":   "other",
+            }
+            for r in rows
+        ])
+    except Exception:
+        return pd.DataFrame()
 
 @st.cache_data(ttl=CACHE_TTL)
-def _histogram():  return queries.salary_histogram()
+def _by_role():
+    try:
+        return queries.salary_by_category(min_postings=2)
+    except Exception:
+        return pd.DataFrame()
 
 @st.cache_data(ttl=CACHE_TTL)
-def _metrics():    return queries.overview_metrics()
+def _by_title():
+    return queries.salary_by_title(min_postings=1)
+
+@st.cache_data(ttl=CACHE_TTL)
+def _metrics():
+    return queries.overview_metrics()
+
+@st.cache_data(ttl=CACHE_TTL)
+def _histogram():
+    return queries.salary_histogram()
 
 
-def render():
-    st.title("💰 Salary Insights")
-    st.caption("Compensation ranges extracted from real job postings")
-    st.divider()
+# ── Seniority section ─────────────────────────────────────────────────────────
 
+def _seniority_chart(df: pd.DataFrame) -> go.Figure:
+    """Dumbbell chart: range band + median diamond per seniority level."""
+    order_map = {s: i for i, s in enumerate(_SENIORITY_ORDER)}
+    df = df.copy()
+    df["_ord"] = df["seniority"].str.lower().map(lambda s: order_map.get(s, 99))
+    df = df.sort_values("_ord").reset_index(drop=True)
+
+    labels = df["seniority"].str.capitalize().tolist()
+    fig = go.Figure()
+
+    for _, row in df.iterrows():
+        lvl   = str(row["seniority"]).title()
+        min_s = float(row.get("min_sal")    or 0)
+        med_s = float(row.get("median_sal") or 0)
+        max_s = float(row.get("max_sal")    or 0)
+        color = _SENIORITY_COLORS.get(str(row["seniority"]).lower(), INDIGO)
+
+        # Translucent range band
+        fig.add_trace(go.Bar(
+            name=lvl,
+            y=[lvl],
+            x=[max(max_s - min_s, 1)],
+            base=[min_s],
+            orientation="h",
+            marker=dict(
+                color=_hex_rgba(color, 0.16),
+                line=dict(color=_hex_rgba(color, 0.33), width=1),
+            ),
+            showlegend=False,
+            hovertemplate=(
+                f"<b>{lvl}</b><br>"
+                f"Range: ${min_s:,.0f} – ${max_s:,.0f}<br>"
+                f"Median: ${med_s:,.0f}<extra></extra>"
+            ),
+        ))
+        # Median diamond
+        if med_s > 0:
+            fig.add_trace(go.Scatter(
+                x=[med_s],
+                y=[lvl],
+                mode="markers+text",
+                marker=dict(color=color, size=14, symbol="diamond"),
+                text=[f"${int(med_s) // 1000}k"],
+                textposition="middle right",
+                textfont=dict(color="#e6edf3", size=11),
+                showlegend=False,
+                hoverinfo="skip",
+            ))
+
+    # 2026 benchmark reference lines
+    add_benchmark_line(fig, 145_750, "DevOps 2026: $146k", "#f59e0b", "x")
+    add_benchmark_line(fig, 117_250, "Data Analyst 2026: $117k", "#06b6d4", "x")
+
+    fig.update_layout(
+        barmode="overlay",
+        yaxis=dict(autorange="reversed"),
+        xaxis=dict(tickformat="$,.0f"),
+    )
+    return theme.chart(
+        fig,
+        title="Salary by seniority level",
+        subtitle="Diamond = median · Bar = full range · Dotted = 2026 industry benchmarks",
+        height=max(300, len(df) * 52),
+        source="JobeAI DB · IEEE & Robert Half 2026",
+    )
+
+
+def _seniority_insight(df: pd.DataFrame) -> str:
+    """Compute junior-to-senior multiplier for the insight callout."""
+    if df.empty:
+        return ""
+    low  = df[df["seniority"].str.lower().isin(["junior", "intern"])]
+    high = df[df["seniority"].str.lower().isin(["senior", "lead", "staff", "principal"])]
+    if low.empty or high.empty:
+        return ""
+    lo_med = float(low["median_sal"].max())
+    hi_med = float(high["median_sal"].max())
+    if lo_med <= 0:
+        return ""
+    ratio = round(hi_med / lo_med, 1)
+    return (
+        f"Senior engineers earn <b style='color:{TEXT_PRIMARY}'>{ratio}×</b> more "
+        f"than junior engineers in our dataset "
+        f"(${int(lo_med):,} → ${int(hi_med):,} median)"
+    )
+
+
+# ── Skills scatter section ─────────────────────────────────────────────────────
+
+def _skills_scatter(df: pd.DataFrame) -> go.Figure:
+    """Bubble scatter: x = job count (demand), y = avg salary, quadrant-coloured."""
+    x_vals = df["job_count"].tolist()
+    y_vals = df["avg_salary"].tolist()
+    x_mid  = float(df["job_count"].median())
+    y_mid  = float(df["avg_salary"].median())
+
+    # Color each dot by quadrant
+    colors = []
+    for jc, sal in zip(x_vals, y_vals):
+        if jc >= x_mid and sal >= y_mid:
+            colors.append("#10b981")   # priority
+        elif jc < x_mid and sal >= y_mid:
+            colors.append("#f59e0b")   # high-pay niche
+        elif jc >= x_mid:
+            colors.append("#6366f1")   # common baseline
+        else:
+            colors.append("#484f58")   # low priority
+
+    sizes = [max(10, min(int(jc / max(max(x_vals), 1) * 40), 32)) for jc in x_vals]
+
+    fig = go.Figure(go.Scatter(
+        x=x_vals,
+        y=y_vals,
+        mode="markers+text",
+        text=df["skill"].tolist(),
+        textposition="top center",
+        textfont=dict(size=9, color=TEXT_MUTED),
+        marker=dict(
+            color=colors,
+            size=sizes,
+            opacity=0.85,
+            line=dict(color="rgba(255,255,255,0.1)", width=1),
+        ),
+        hovertemplate=(
+            "<b>%{text}</b><br>"
+            "Jobs: %{x:,}<br>"
+            "Avg salary: $%{y:,.0f}<extra></extra>"
+        ),
+    ))
+
+    # Quadrant dividers
+    fig.add_hline(y=y_mid, line_dash="dot", line_color="#21262d", line_width=1)
+    fig.add_vline(x=x_mid, line_dash="dot", line_color="#21262d", line_width=1)
+
+    # Quadrant labels via theme helper
+    add_quadrant_labels(fig, x_mid, y_mid)
+
+    fig.update_xaxes(title="Job demand (# postings)")
+    fig.update_yaxes(title="Avg salary", tickformat="$,.0f")
+
+    return theme.chart(
+        fig,
+        title="Skills that pay more",
+        subtitle="Size = demand · Color = quadrant · Top-right = highest priority",
+        height=500,
+        source="JobeAI AI-extracted salary data",
+    )
+
+
+# ── Role salary bars ──────────────────────────────────────────────────────────
+
+def _role_salary_chart(df: pd.DataFrame) -> go.Figure:
+    """Horizontal range bars: min → max per role category, with avg overlay."""
+    df = df.sort_values("avg_max", ascending=True).head(10)
+    labels = df["role_category"].str.replace("_", " ").str.title().tolist()
+
+    fig = go.Figure()
+    # Invisible base so the bar starts at avg_min
+    fig.add_trace(go.Bar(
+        name="base",
+        y=labels,
+        x=df["avg_min"],
+        orientation="h",
+        marker_color="rgba(0,0,0,0)",
+        showlegend=False,
+        hoverinfo="skip",
+    ))
+    # Colored range bar from min to max
+    fig.add_trace(go.Bar(
+        name="salary range",
+        y=labels,
+        x=df["avg_max"] - df["avg_min"],
+        base=df["avg_min"],
+        orientation="h",
+        marker=dict(
+            color=[PALETTE[i % len(PALETTE)] for i in range(len(df))],
+            opacity=0.80,
+            line_width=0,
+        ),
+        hovertemplate=(
+            "<b>%{y}</b><br>"
+            "Min: <b>$%{base:,.0f}</b><br>"
+            "Max: <b>$%{customdata:,.0f}</b><extra></extra>"
+        ),
+        customdata=df["avg_max"],
+        showlegend=False,
+    ))
+    fig.update_layout(barmode="overlay")
+    fig.update_xaxes(tickformat="$,.0f")
+    return theme.chart(
+        fig,
+        title="Salary by role category",
+        subtitle="Avg min → avg max range per AI-inferred role",
+        height=max(280, len(df) * 40),
+        source="JobeAI AI-extracted roles",
+    )
+
+
+# ── Main render ────────────────────────────────────────────────────────────────
+
+def render() -> None:
     with st.spinner("Loading salary data…"):
         try:
-            df = _salaries()
-            m  = _metrics()
+            m   = _metrics()
         except Exception:
-            st.error("Could not load salary data. Is PostgreSQL running?")
+            st.error("Could not load data. Is PostgreSQL running?", icon="❌")
             return
 
-    coverage_pct = round(m.get("jobs_with_salary", 0) / max(m.get("total_jobs", 0), 1) * 100, 1)
+    coverage_pct = round(
+        m.get("jobs_with_salary", 0) / max(m.get("total_jobs", 0), 1) * 100, 1
+    )
 
-    if df.empty:
+    # ── Hero: big number + 3 quick stats ──────────────────────────────────────
+    sen_df     = _by_seniority()
+    impact_df  = _skill_impact()
+
+    median_sal = 0
+    if not sen_df.empty:
+        senior_rows = sen_df[sen_df["seniority"].str.lower().isin(
+            ["senior", "lead", "staff", "mid"]
+        )]
+        if not senior_rows.empty:
+            median_sal = int(float(senior_rows["median_sal"].median() or 0))
+
+    top_skill_name = ""
+    top_skill_premium = 0
+    if not impact_df.empty:
+        top_row = impact_df.sort_values("avg_salary", ascending=False).iloc[0]
+        top_skill_name    = str(top_row["skill"])
+        top_skill_premium = int(float(top_row["avg_salary"]))
+
+    top_role_name = ""
+    role_df = _by_role()
+    if not role_df.empty:
+        top_role_row  = role_df.sort_values("avg_max", ascending=False).iloc[0]
+        top_role_name = str(top_role_row["role_category"]).replace("_", " ").title()
+
+    median_str = f"${median_sal:,}" if median_sal else "—"
+
+    st.markdown(
+        f"""
+        <div style="padding:32px 36px 28px;background:linear-gradient(135deg,#0d1117 0%,#111827 100%);
+                     border:1px solid #21262d;border-radius:16px;margin-bottom:28px;">
+            <p style="font-size:12px;font-weight:600;color:#6366f1;text-transform:uppercase;
+                       letter-spacing:.08em;margin:0 0 10px;">Salary Intelligence</p>
+            <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:8px;">
+                <span style="font-size:60px;font-weight:900;color:#e6edf3;
+                              letter-spacing:-3px;font-variant-numeric:tabular-nums;
+                              line-height:1;">{median_str}</span>
+                <span style="font-size:18px;font-weight:500;color:#8b949e;">median salary</span>
+            </div>
+            <p style="font-size:14px;color:#6b7280;margin:0 0 24px;">
+                Based on {m.get('jobs_with_salary', 0):,} job postings with disclosed pay
+                &nbsp;·&nbsp; {coverage_pct}% coverage</p>
+            <div style="display:flex;gap:12px;flex-wrap:wrap;">
+                <div style="background:#161b22;border:1px solid #21262d;border-radius:10px;
+                             padding:12px 16px;min-width:140px;">
+                    <div style="font-size:11px;color:#484f58;text-transform:uppercase;
+                                 letter-spacing:.06em;margin-bottom:4px;">Highest-paid skill</div>
+                    <div style="font-size:16px;font-weight:700;color:#10b981;">
+                        {top_skill_name or "—"}</div>
+                    {f'<div style="font-size:12px;color:#6b7280;margin-top:2px;">${top_skill_premium:,} avg</div>' if top_skill_premium else ''}
+                </div>
+                <div style="background:#161b22;border:1px solid #21262d;border-radius:10px;
+                             padding:12px 16px;min-width:140px;">
+                    <div style="font-size:11px;color:#484f58;text-transform:uppercase;
+                                 letter-spacing:.06em;margin-bottom:4px;">Highest-paid role</div>
+                    <div style="font-size:16px;font-weight:700;color:#f59e0b;">
+                        {top_role_name or "—"}</div>
+                </div>
+                <div style="background:#161b22;border:1px solid #21262d;border-radius:10px;
+                             padding:12px 16px;min-width:140px;">
+                    <div style="font-size:11px;color:#484f58;text-transform:uppercase;
+                                 letter-spacing:.06em;margin-bottom:4px;">Jobs with salary</div>
+                    <div style="font-size:16px;font-weight:700;color:#6366f1;">
+                        {m.get('jobs_with_salary', 0):,}</div>
+                    <div style="font-size:12px;color:#6b7280;margin-top:2px;">{coverage_pct}% of all jobs</div>
+                </div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # ── Section 1 — Salary by seniority ──────────────────────────────────────
+    st.markdown(
+        section_header(
+            "Salary by Seniority",
+            "How compensation scales from intern to principal engineer",
+        ),
+        unsafe_allow_html=True,
+    )
+
+    sen_df = _by_seniority()
+
+    if not sen_df.empty:
+        insight = _seniority_insight(sen_df)
+        if insight:
+            st.markdown(
+                f'<div style="background:rgba(99,102,241,0.07);'
+                f'border:1px solid rgba(99,102,241,0.25);border-radius:10px;'
+                f'padding:12px 18px;margin-bottom:16px;font-size:13px;color:{TEXT_SECONDARY};">'
+                f'💡 {insight}</div>',
+                unsafe_allow_html=True,
+            )
+        st.plotly_chart(_seniority_chart(sen_df), use_container_width=True)
+
+        # 2026 context callout after the chart
+        if not sen_df.empty:
+            junior_rows = sen_df[sen_df["seniority"].str.lower().isin(["junior", "intern"])]
+            senior_rows = sen_df[sen_df["seniority"].str.lower().isin(["senior", "lead", "staff"])]
+            if not junior_rows.empty and not senior_rows.empty:
+                lo = int(float(junior_rows["median_sal"].max() or 0))
+                hi = int(float(senior_rows["median_sal"].max() or 0))
+                ratio = round(hi / max(lo, 1), 1)
+                st.markdown(
+                    f'<div style="background:rgba(99,102,241,0.07);'
+                    f'border:1px solid rgba(99,102,241,0.2);border-left:3px solid #6366f1;'
+                    f'border-radius:8px;padding:12px 18px;margin:12px 0 0;font-size:13px;'
+                    f'color:#8b949e;line-height:1.6;">'
+                    f'💡 Senior engineers earn <b style="color:#e6edf3;">{ratio}×</b> more '
+                    f'than junior engineers in this dataset '
+                    f'(${lo:,} → ${hi:,} median). '
+                    f'The IEEE 2026 benchmark puts the multiple at <b style="color:#e6edf3;">2.3×</b>.</div>',
+                    unsafe_allow_html=True,
+                )
+
+        # ── Career progression ladder ─────────────────────────────────────────
+        order_map = {s: i for i, s in enumerate(_SENIORITY_ORDER)}
+        sorted_df = (
+            sen_df.copy()
+            .assign(_ord=lambda d: d["seniority"].str.lower().map(
+                lambda s: order_map.get(s, 99)))
+            .sort_values("_ord")
+            .reset_index(drop=True)
+        )
+        if len(sorted_df) >= 2:
+            st.markdown(
+                section_header(
+                    "Career Progression",
+                    "Median salary jump at each level — how much is the next step worth?",
+                ),
+                unsafe_allow_html=True,
+            )
+            steps_html = ""
+            for i, row in sorted_df.iterrows():
+                lvl     = str(row["seniority"]).title()
+                med     = int(float(row.get("median_sal") or 0))
+                color   = _SENIORITY_COLORS.get(str(row["seniority"]).lower(), INDIGO)
+                med_str = f"${med:,}" if med else "—"
+
+                # Delta from previous level
+                delta_html = ""
+                if i > 0:
+                    prev_med = int(float(sorted_df.iloc[i - 1].get("median_sal") or 0))
+                    if prev_med > 0 and med > 0:
+                        delta = med - prev_med
+                        arrow = "↑"
+                        delta_html = (
+                            f'<span style="font-size:11px;font-weight:700;color:{GREEN};'
+                            f'background:rgba(16,185,129,0.1);border-radius:20px;'
+                            f'padding:1px 8px;margin-left:8px;">'
+                            f'{arrow} +${delta:,}</span>'
+                        )
+
+                steps_html += (
+                    f'<div style="display:flex;align-items:center;gap:12px;'
+                    f'padding:10px 0;border-bottom:1px solid #21262d;">'
+                    f'<div style="width:72px;font-size:12px;font-weight:700;'
+                    f'color:{color};text-transform:uppercase;letter-spacing:0.05em;'
+                    f'flex-shrink:0;">{lvl}</div>'
+                    f'<div style="flex:1;height:6px;background:#21262d;border-radius:3px;">'
+                    f'<div style="height:6px;width:{min(int(med / 3000), 100)}%;'
+                    f'background:{color};border-radius:3px;opacity:0.8;"></div>'
+                    f'</div>'
+                    f'<div style="font-size:14px;font-weight:700;color:#e6edf3;'
+                    f'min-width:72px;text-align:right;">{med_str}{delta_html}</div>'
+                    f'</div>'
+                )
+
+            st.markdown(
+                f'<div style="background:#0d1117;border:1px solid #21262d;'
+                f'border-radius:12px;padding:8px 20px;">{steps_html}</div>',
+                unsafe_allow_html=True,
+            )
+
+        # ── Personalized callout ──────────────────────────────────────────────
+        user_role = st.session_state.get("user_role")
+        user_sen  = st.session_state.get("user_seniority")
+        if user_role and user_sen and not sen_df.empty:
+            my_row = sen_df[sen_df["seniority"].str.lower() == user_sen.lower()]
+            if not my_row.empty:
+                my_med = int(float(my_row.iloc[0].get("median_sal") or 0))
+                if my_med:
+                    st.markdown(
+                        f'<div style="background:rgba(16,185,129,0.06);'
+                        f'border:1px solid rgba(16,185,129,0.2);border-radius:10px;'
+                        f'padding:12px 18px;margin-top:16px;font-size:13px;color:#8b949e;">'
+                        f'💡 As a <b style="color:#e6edf3;">{user_sen.title()} {user_role}</b>, '
+                        f'the market median for your level is '
+                        f'<b style="color:#10b981;">${my_med:,}</b>.</div>',
+                        unsafe_allow_html=True,
+                    )
+    else:
         st.info(
-            "Not enough salary data yet. Run the pipeline a few more times — "
-            "Adzuna postings often include salary bands.",
+            "Seniority salary data requires both salary fields and AI extraction to be run. "
+            "Run `python run_pipeline.py` to populate.",
             icon="ℹ️",
         )
+
+    st.divider()
+
+    # ── Section 2 — Skills that pay more ─────────────────────────────────────
+    st.markdown(
+        section_header(
+            "Skills That Pay More",
+            "High demand + high salary = learn these first",
+        ),
+        unsafe_allow_html=True,
+    )
+
+    impact_df = _skill_impact()
+
+    if not impact_df.empty:
+        st.plotly_chart(_skills_scatter(impact_df), use_container_width=True)
+        st.caption(
+            "Each dot = one skill. X-axis = how many jobs mention it. "
+            "Y-axis = average salary of jobs requiring it. "
+            "Top-right quadrant = highest priority."
+        )
     else:
-        st.caption("ℹ️ Showing all available salary data")
+        st.info(
+            "Skills salary data loads after AI extraction and salary data are both present.",
+            icon="ℹ️",
+        )
 
-        # ── KPI row ───────────────────────────────────────────────────────────
-        avg_mid     = safe_int(df["avg_mid"].mean()) if "avg_mid" in df.columns else 0
-        top_role    = str(df.iloc[0]["title"] or "Unknown")
-        top_ceiling = safe_int(df.iloc[0]["avg_max"])
+    st.divider()
 
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Avg Mid Salary",   f"${avg_mid:,}",
-                  help="Average of (min+max)/2 across all roles with salary data")
-        c2.metric("Salary Coverage",  f"{coverage_pct}%",
-                  help="Percentage of job postings that include a salary range")
-        c3.metric("Highest-Paid Role", top_role)
-        c4.metric("Top Pay Ceiling",   f"${top_ceiling:,}")
+    # ── Section 3 — Salary by role ────────────────────────────────────────────
+    st.markdown(
+        section_header(
+            "Salary by Role",
+            "Which disciplines pay the most — from AI-inferred role categories",
+        ),
+        unsafe_allow_html=True,
+    )
 
-        st.divider()
+    role_df = _by_role()
 
-        # ── Salary range bands chart ───────────────────────────────────────────
+    if not role_df.empty:
+        st.plotly_chart(_role_salary_chart(role_df), use_container_width=True)
+        st.caption("Bars show avg min → avg max salary range per role category.")
+    else:
+        st.info(
+            "Role salary data loads after AI extraction runs and salary data is present.",
+            icon="ℹ️",
+        )
+
+    st.divider()
+
+    # ── Section 4 — Salary by title table ─────────────────────────────────────
+    title_df = _by_title()
+
+    if not title_df.empty:
         st.markdown(
-            theme.section_header(
-                "Salary Range by Role",
-                "Each bar shows the avg min → avg max band. Hover for exact figures.",
+            section_header(
+                "Salary by Job Title",
+                "Detailed breakdown — sorted by highest average max",
             ),
             unsafe_allow_html=True,
         )
-        st.plotly_chart(theme.salary_range_chart(df), use_container_width=True)
-        st.caption("Average minimum and maximum salary per role — based on disclosed ranges.")
 
-        st.divider()
-
-        # ── Histogram + Country comparison ────────────────────────────────────
-        col_left, col_right = st.columns(2)
-
-        with col_left:
-            st.markdown(
-                theme.section_header("Salary Distribution", "Mid-point salary buckets ($10k bands)"),
-                unsafe_allow_html=True,
+        col_l, col_r = st.columns(2)
+        with col_l:
+            st.plotly_chart(
+                theme.salary_range_chart(title_df, title=""),
+                use_container_width=True,
             )
+        with col_r:
             hist_df = _histogram()
             if not hist_df.empty:
+                st.markdown(
+                    section_header("Distribution", "Mid-point salary in $10k bands"),
+                    unsafe_allow_html=True,
+                )
                 st.plotly_chart(
-                    theme.histogram_chart(hist_df, "bucket", "count", color=theme.INDIGO),
+                    theme.histogram_chart(hist_df, "bucket", "count", color=INDIGO),
                     use_container_width=True,
                 )
-                st.caption("Mid-point salary distribution across all postings with disclosed pay.")
-            else:
-                st.info("No data yet — run the ingestion pipeline to populate this chart.", icon="ℹ️")
 
-        with col_right:
-            st.markdown(
-                theme.section_header("By Country", "Average max salary per market"),
-                unsafe_allow_html=True,
-            )
-            country_df = _country()
-            if not country_df.empty:
-                st.plotly_chart(
-                    theme.hbar(country_df, "avg_max", "country", color=theme.GREEN, height=260),
-                    use_container_width=True,
-                )
-                st.caption("Average maximum salary by country of the posting company.")
-            else:
-                st.info("No data yet — run the ingestion pipeline to populate this chart.", icon="ℹ️")
-
-        st.divider()
-
-        # ── Detailed table ─────────────────────────────────────────────────────
-        st.markdown(
-            theme.section_header("Full Salary Table", "All roles sorted by avg max salary"),
-            unsafe_allow_html=True,
-        )
-
-        def _fmt_sal(x) -> str:
+        def _fmt(x) -> str:
             return f"${int(x):,}" if pd.notna(x) and float(x) > 0 else "—"
 
-        display = df.copy()
-        display["avg_min"] = display["avg_min"].apply(_fmt_sal)
-        display["avg_max"] = display["avg_max"].apply(_fmt_sal)
-        if "avg_mid" in display.columns:
-            display["avg_mid"] = display["avg_mid"].apply(_fmt_sal)
+        disp = title_df.copy()
+        for col in ("avg_min", "avg_max", "avg_mid"):
+            if col in disp.columns:
+                disp[col] = disp[col].apply(_fmt)
 
-        rename = {"title": "Role", "avg_min": "Avg Min", "avg_max": "Avg Max",
-                  "avg_mid": "Avg Mid", "postings": "# Postings"}
-        display.rename(columns=rename, inplace=True)
-        st.dataframe(display, use_container_width=True, hide_index=True)
-
+        disp.rename(columns={
+            "title": "Role", "avg_min": "Avg Min",
+            "avg_max": "Avg Max", "avg_mid": "Avg Mid", "postings": "Postings",
+        }, inplace=True)
+        st.dataframe(disp, use_container_width=True, hide_index=True)
         st.caption(
-            f"Based on {m.get('jobs_with_salary', 0):,} postings with disclosed salaries "
+            f"Based on {m.get('jobs_with_salary', 0):,} postings with salary data "
             f"({coverage_pct}% of {m.get('total_jobs', 0):,} total)"
         )
 
         st.divider()
 
-    # ── Salary calculator — always rendered ───────────────────────────────────
+    # ── Section 5 — Salary calculator ─────────────────────────────────────────
     st.markdown(
-        theme.section_header(
-            "\U0001f9ee Salary Calculator",
-            "Estimate your market rate based on role and seniority",
+        section_header(
+            "🧮 Salary Calculator",
+            "Estimate your market rate based on role and experience level",
         ),
         unsafe_allow_html=True,
     )
 
-    if df.empty:
+    if title_df.empty:
         st.info(
-            "No salary data available yet to power the calculator. "
-            "Run `python run_pipeline.py --source adzuna` to collect salary data.",
+            "No salary data yet. Run `python run_pipeline.py --source adzuna` to collect.",
             icon="ℹ️",
         )
-    else:
-        with st.expander("Open calculator", expanded=True):
-            calc_c1, calc_c2 = st.columns(2)
-            with calc_c1:
-                calc_role = st.selectbox(
-                    "Base role", df["title"].tolist(), key="calc_role",
-                )
-            with calc_c2:
-                calc_seniority = st.selectbox(
-                    "Your level",
-                    ["Junior (0-2 yrs)", "Mid-level (2-5 yrs)", "Senior (5-8 yrs)", "Lead / Principal (8+ yrs)"],
-                    index=1,
-                    key="calc_sen",
-                )
+        return
 
-            multipliers = {
-                "Junior (0-2 yrs)":         0.70,
-                "Mid-level (2-5 yrs)":       1.00,
-                "Senior (5-8 yrs)":          1.25,
-                "Lead / Principal (8+ yrs)": 1.45,
-            }
-            mult = multipliers[calc_seniority]
-            base_rows = df[df["title"] == calc_role]
+    with st.expander("Open calculator", expanded=True):
+        c1, c2 = st.columns(2)
+        with c1:
+            calc_role = st.selectbox("Base role", title_df["title"].tolist(), key="calc_role")
+        with c2:
+            calc_level = st.selectbox(
+                "Your level",
+                ["Junior (0–2 yrs)", "Mid-level (2–5 yrs)", "Senior (5–8 yrs)", "Lead / Principal (8+ yrs)"],
+                index=1,
+                key="calc_sen",
+            )
 
-            if not base_rows.empty:
-                row      = base_rows.iloc[0]
-                est_min  = int((row.get("avg_min") or 0) * mult)
-                est_max  = int((row.get("avg_max") or 0) * mult)
-                est_mid  = int((row.get("avg_mid") or 0) * mult)
-                postings = int(row.get("postings") or 0)
+        mult = {
+            "Junior (0–2 yrs)":         0.70,
+            "Mid-level (2–5 yrs)":       1.00,
+            "Senior (5–8 yrs)":          1.25,
+            "Lead / Principal (8+ yrs)": 1.45,
+        }[calc_level]
 
-                from jobeai.dashboard.theme import (
-                    BORDER, CARD, GREEN, AMBER, CYAN, INDIGO,
-                    TEXT_MUTED, TEXT_PRIMARY,
-                )
+        row = title_df[title_df["title"] == calc_role]
+        if not row.empty:
+            r        = row.iloc[0]
+            est_min  = int((r.get("avg_min") or 0) * mult)
+            est_max  = int((r.get("avg_max") or 0) * mult)
+            est_mid  = int((r.get("avg_mid") or 0) * mult)
+            postings = int(r.get("postings") or 0)
+            fill_pct = min(int(est_mid / max(est_max, 1) * 100), 100)
 
-                fill_pct = min(int((est_mid / max(est_max, 1)) * 100), 100)
-                st.markdown(
-                    f"""
-                    <div style="background:{CARD};border:1px solid {BORDER};
-                                border-radius:14px;padding:24px 28px;margin-top:8px;">
-                        <p style="font-size:12px;color:{TEXT_MUTED};margin:0 0 6px;
-                                   text-transform:uppercase;letter-spacing:0.1em;">
-                            Estimated Range for {calc_role} &nbsp;&middot;&nbsp; {calc_seniority}</p>
-                        <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:16px;">
-                            <span style="font-size:36px;font-weight:900;color:{GREEN};
-                                         font-variant-numeric:tabular-nums;letter-spacing:-0.02em;">
-                                ${est_min:,}</span>
-                            <span style="font-size:22px;color:{TEXT_MUTED};font-weight:500;">&ndash;</span>
-                            <span style="font-size:36px;font-weight:900;color:{GREEN};
-                                         font-variant-numeric:tabular-nums;letter-spacing:-0.02em;">
-                                ${est_max:,}</span>
+            st.markdown(
+                f"""
+                <div style="background:{CARD};border:1px solid {BORDER};
+                            border-radius:14px;padding:24px 28px;margin-top:8px;">
+                    <p style="font-size:12px;color:{TEXT_MUTED};margin:0 0 6px;
+                               text-transform:uppercase;letter-spacing:0.1em;">
+                        Estimated range for {calc_role} &nbsp;·&nbsp; {calc_level}</p>
+                    <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:16px;">
+                        <span style="font-size:36px;font-weight:900;color:{GREEN};
+                                     font-variant-numeric:tabular-nums;letter-spacing:-0.02em;">
+                            ${est_min:,}</span>
+                        <span style="font-size:22px;color:{TEXT_MUTED};font-weight:500;">&ndash;</span>
+                        <span style="font-size:36px;font-weight:900;color:{GREEN};
+                                     font-variant-numeric:tabular-nums;letter-spacing:-0.02em;">
+                            ${est_max:,}</span>
+                    </div>
+                    <div style="height:8px;background:{BORDER};border-radius:4px;margin-bottom:12px;">
+                        <div style="height:8px;width:{fill_pct}%;
+                                    background:linear-gradient(90deg,{INDIGO},{GREEN});
+                                    border-radius:4px;"></div>
+                    </div>
+                    <div style="display:flex;gap:24px;">
+                        <div>
+                            <p style="font-size:18px;font-weight:700;color:{CYAN};margin:0;
+                                       font-variant-numeric:tabular-nums;">${est_mid:,}</p>
+                            <p style="font-size:11px;color:{TEXT_MUTED};margin:2px 0 0;
+                                       text-transform:uppercase;letter-spacing:0.07em;">Mid-point</p>
                         </div>
-                        <div style="height:8px;background:{BORDER};border-radius:4px;margin-bottom:12px;">
-                            <div style="height:8px;width:{fill_pct}%;
-                                        background:linear-gradient(90deg,{INDIGO},{GREEN});
-                                        border-radius:4px;transition:width 0.4s;"></div>
+                        <div>
+                            <p style="font-size:18px;font-weight:700;color:{AMBER};margin:0;">
+                                {postings}</p>
+                            <p style="font-size:11px;color:{TEXT_MUTED};margin:2px 0 0;
+                                       text-transform:uppercase;letter-spacing:0.07em;">Postings</p>
                         </div>
-                        <div style="display:flex;gap:20px;">
-                            <div>
-                                <p style="font-size:18px;font-weight:700;color:{CYAN};margin:0;
-                                           font-variant-numeric:tabular-nums;">${est_mid:,}</p>
-                                <p style="font-size:11px;color:{TEXT_MUTED};margin:2px 0 0;
-                                           text-transform:uppercase;letter-spacing:0.07em;">Mid-point</p>
-                            </div>
-                            <div>
-                                <p style="font-size:18px;font-weight:700;color:{AMBER};margin:0;">
-                                    {postings}</p>
-                                <p style="font-size:11px;color:{TEXT_MUTED};margin:2px 0 0;
-                                           text-transform:uppercase;letter-spacing:0.07em;">Postings</p>
-                            </div>
-                            <div>
-                                <p style="font-size:18px;font-weight:700;color:{TEXT_PRIMARY};margin:0;">
-                                    {int(mult * 100)}%</p>
-                                <p style="font-size:11px;color:{TEXT_MUTED};margin:2px 0 0;
-                                           text-transform:uppercase;letter-spacing:0.07em;">Of base rate</p>
-                            </div>
+                        <div>
+                            <p style="font-size:18px;font-weight:700;color:{TEXT_PRIMARY};margin:0;">
+                                {int(mult * 100)}%</p>
+                            <p style="font-size:11px;color:{TEXT_MUTED};margin:2px 0 0;
+                                       text-transform:uppercase;letter-spacing:0.07em;">Of base rate</p>
                         </div>
                     </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-            else:
-                st.info("No salary data available for this role yet.", icon="ℹ️")
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
-        st.caption(
-            "Estimates apply seniority multipliers to base salary data from job postings. "
-            "Actual compensation varies by company, location, and negotiation."
-        )
+    st.caption(
+        "Estimates apply seniority multipliers to base salary data from job postings. "
+        "Actual compensation varies by company, location, and negotiation."
+    )

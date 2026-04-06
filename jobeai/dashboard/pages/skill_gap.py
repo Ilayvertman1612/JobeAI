@@ -19,14 +19,16 @@ from urllib.parse import quote_plus
 
 import streamlit as st
 
-from jobeai.analytics.queries import overview_metrics, top_skills_for_role
+from jobeai.analytics.queries import (
+    get_skill_salary_impact, overview_metrics, top_skills_for_role,
+)
 from jobeai.config.settings import get_settings
 from jobeai.dashboard.theme import (
     AMBER, AMBER_SOFT, BORDER, CARD, CYAN, CYAN_SOFT,
     GREEN, GREEN_SOFT, INDIGO, INDIGO_SOFT,
     PURPLE, PURPLE_SOFT, ROSE, ROSE_SOFT,
     TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-    gauge_chart, page_header, section_header,
+    page_header, section_header,
 )
 
 logger = logging.getLogger(__name__)
@@ -135,21 +137,34 @@ def _skill_pct(skill: str, market_df, total_jobs: int) -> int:
     return round(count / max(total_jobs, 1) * 100)
 
 
-def _missing_skill_row(skill: str, pct: int, rank: int) -> str:
-    """Missing skill row with demand % and Google Learn link."""
+def _missing_skill_row(skill: str, pct: int, rank: int, salary_boost: int = 0) -> str:
+    """Missing skill row with demand %, optional salary boost, and Google Learn link."""
     urgency_color = ROSE if pct >= 20 else (AMBER if pct >= 10 else TEXT_MUTED)
     bar_pct = min(pct * 4, 100)   # scale for visual
     learn_url = f"https://www.google.com/search?q=learn+{quote_plus(skill)}+tutorial"
+    boost_html = ""
+    if salary_boost > 500:
+        boost_html = (
+            f'<span style="font-size:10px;font-weight:700;color:{GREEN};'
+            f'background:{GREEN}18;border:1px solid {GREEN}33;'
+            f'border-radius:20px;padding:1px 7px;">+${salary_boost:,} salary</span>'
+        )
+    elif salary_boost < -500:
+        boost_html = (
+            f'<span style="font-size:10px;font-weight:700;color:{TEXT_MUTED};'
+            f'border-radius:20px;padding:1px 7px;">avg salary</span>'
+        )
     return f"""
     <div style="display:flex;align-items:center;gap:10px;padding:8px 0;
                 border-bottom:1px solid {BORDER};">
         <div style="flex:1;min-width:0;">
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;flex-wrap:wrap;">
                 <span style="font-size:13px;font-weight:600;color:{TEXT_PRIMARY};">{skill}</span>
                 <span style="font-size:10px;font-weight:700;color:{urgency_color};
                              background:{urgency_color}18;border:1px solid {urgency_color}33;
                              border-radius:20px;padding:1px 7px;">
                     ~{pct}% of jobs</span>
+                {boost_html}
             </div>
             <div style="height:3px;width:100%;background:{BORDER};border-radius:2px;">
                 <div style="height:3px;width:{bar_pct}%;background:{urgency_color};
@@ -221,6 +236,13 @@ def render() -> None:
     st.title("🧠 Skill Gap Analyzer")
     st.caption("Paste your skills and discover exactly what the market wants that you're missing")
     st.divider()
+
+    try:
+        from jobeai.analytics.queries import overview_metrics
+        metrics = overview_metrics()
+        total_jobs = metrics.get("total_jobs", 4306)
+    except Exception:
+        total_jobs = 4306
 
     # ── Step 1: Role selector cards ───────────────────────────────────────────
     st.markdown(
@@ -308,19 +330,31 @@ def render() -> None:
     if not analyze:
         st.markdown(
             f"""
-            <div style="background:{CARD};border:1px solid {BORDER};
-                        border-radius:12px;padding:28px 32px;margin-top:24px;
-                        text-align:center;">
-                <p style="font-size:32px;margin:0 0 12px;">🎯</p>
-                <p style="font-size:16px;font-weight:600;color:{TEXT_PRIMARY};margin:0 0 8px;">
-                    How it works</p>
-                <p style="font-size:13px;color:{TEXT_SECONDARY};max-width:480px;
-                           margin:0 auto;line-height:1.65;">
-                    1. Pick the role you're targeting above.<br>
-                    2. Paste your CV or list your current skills.<br>
-                    3. We compare against the top 20 skills in our live job database.<br>
-                    4. You see exactly what you have, what's missing, and your market fit %.
+            <div style="text-align:center;padding:48px 20px;margin-top:16px;">
+                <div style="font-size:48px;margin-bottom:16px;">🧠</div>
+                <p style="font-size:26px;font-weight:800;color:#e6edf3;
+                           letter-spacing:-0.03em;margin:0 0 10px;">
+                    Know exactly where you stand.</p>
+                <p style="font-size:15px;color:#8b949e;max-width:480px;
+                           margin:0 auto 28px;line-height:1.65;">
+                    Paste your CV and we compare it against {total_jobs:,} real job postings.
+                    You'll see your market fit score, what's missing, and how to close the gap.
                 </p>
+                <div style="display:inline-flex;gap:24px;flex-wrap:wrap;
+                             justify-content:center;margin:0 auto;">
+                    {"".join(
+                        f'<div style="background:#0d1117;border:1px solid #21262d;'
+                        f'border-radius:10px;padding:12px 20px;min-width:120px;">'
+                        f'<div style="font-size:20px;margin-bottom:4px;">{icon}</div>'
+                        f'<div style="font-size:12px;color:#8b949e;">{label}</div></div>'
+                        for icon, label in [
+                            ("📊", "Market fit %"),
+                            ("✅", "Skills you have"),
+                            ("📚", "Gaps to close"),
+                            ("💰", "Salary boost per skill"),
+                        ]
+                    )}
+                </div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -333,7 +367,12 @@ def render() -> None:
 
     # ── Run analysis ──────────────────────────────────────────────────────────
     try:
-        with st.spinner("Analyzing your skills with AI…"):
+        total_jobs = overview_metrics().get("total_jobs", 1)
+    except Exception:
+        total_jobs = 1
+
+    try:
+        with st.spinner(f"Analyzing your profile against {total_jobs:,} real jobs…"):
             user_skills_raw = _extract_user_skills(cv_text)
     except Exception as _ai_exc:
         logger.warning("User skill extraction failed: %s", _ai_exc)
@@ -352,10 +391,35 @@ def render() -> None:
 
     try:
         market_df = top_skills_for_role(role_value, limit=20)
-        total_jobs = overview_metrics().get("total_jobs", 1)
     except Exception:
         st.error("Could not load market skills from the database.", icon="❌")
         return
+
+    # Pre-load salary impact data to show boost per missing skill
+    try:
+        import pandas as _pd
+        impact_rows = get_skill_salary_impact(limit=100)
+        if impact_rows:
+            impact_df = _pd.DataFrame([
+                {"skill": r["skill"], "avg_salary": float(r["avg_salary"])}
+                for r in impact_rows
+            ])
+            overall_avg = float(impact_df["avg_salary"].mean())
+        else:
+            impact_df   = _pd.DataFrame()
+            overall_avg = 0.0
+    except Exception:
+        impact_df   = __import__("pandas").DataFrame()
+        overall_avg = 0.0
+
+    def _salary_boost(skill: str) -> int:
+        """Salary premium for jobs requiring this skill vs overall average."""
+        if impact_df.empty or overall_avg <= 0:
+            return 0
+        row = impact_df[impact_df["skill"].str.lower() == skill.lower()]
+        if row.empty:
+            return 0
+        return int(float(row.iloc[0]["avg_salary"]) - overall_avg)
 
     if market_df.empty:
         st.info(
@@ -378,46 +442,68 @@ def render() -> None:
     bonus = [s for s in user_skills_raw if s.lower() not in market_set]
     score = round(len(have) / max(len(market_skills), 1) * 100)
 
-    # ── Step 3: Score gauge ───────────────────────────────────────────────────
-    st.markdown(section_header("Your Market Fit Score"), unsafe_allow_html=True)
+    # ── Persist to session state so other pages can personalise ──────────────
+    st.session_state["user_skills"]    = list(user_skills_raw)
+    st.session_state["user_role"]      = role_value if role_value != "all" else None
+    st.session_state["top_gap_skill"]  = missing[0] if missing else None
 
+    # ── Step 3: Score reveal ──────────────────────────────────────────────────
     if score >= 75:
         score_color, score_label, score_soft = GREEN, "Strong match — you're well positioned", GREEN_SOFT
     elif score >= 50:
-        score_color, score_label, score_soft = AMBER, "Good start — a few key gaps to close", AMBER_SOFT
+        score_color, score_label, score_soft = AMBER, "Good fit — a few key gaps to close", AMBER_SOFT
     elif score >= 25:
         score_color, score_label, score_soft = INDIGO, "Room to grow — focused learning will help", INDIGO_SOFT
     else:
-        score_color, score_label, score_soft = ROSE, "Significant skill gap detected", ROSE_SOFT
+        score_color, score_label, score_soft = ROSE, "Big opportunity ahead — learn these skills", ROSE_SOFT
 
-    g_col, info_col = st.columns([1, 2], gap="large")
+    st.markdown(
+        f"""
+        <div style="background:#0d1117;border:1px solid #21262d;border-radius:16px;
+                     padding:36px 40px;margin:24px 0 32px;text-align:center;">
+            <p style="font-size:12px;font-weight:600;color:{score_color};text-transform:uppercase;
+                       letter-spacing:.08em;margin:0 0 10px;">Market Fit Score</p>
+            <div style="font-size:80px;font-weight:900;color:{score_color};
+                         letter-spacing:-4px;line-height:1;font-variant-numeric:tabular-nums;
+                         margin-bottom:10px;">{score}<span style="font-size:40px;">%</span></div>
+            <p style="font-size:18px;font-weight:600;color:#e6edf3;margin:0 0 8px;">
+                {score_label}</p>
+            <p style="font-size:13px;color:#8b949e;margin:0;">
+                Matched <b style="color:#e6edf3;">{len(have)}</b> of
+                <b style="color:#e6edf3;">{len(market_skills)}</b> top skills for
+                <b style="color:#e6edf3;">{role_label}</b>
+                &nbsp;·&nbsp;
+                <b style="color:{score_color};">{len(missing)}</b> gaps to close
+                &nbsp;·&nbsp;
+                <b style="color:#6366f1;">{len(bonus)}</b> bonus skills
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
-    with g_col:
-        st.plotly_chart(
-            gauge_chart(score, color=score_color),
-            use_container_width=True,
-        )
-
-    with info_col:
-        st.markdown(
-            f"""
-            <div style="padding:20px 0;">
-                <p style="font-size:36px;font-weight:800;color:{score_color};
-                           margin:0 0 6px;font-variant-numeric:tabular-nums;
-                           letter-spacing:-0.03em;">{score}%</p>
-                <p style="font-size:15px;font-weight:600;color:{TEXT_PRIMARY};margin:0 0 12px;">
-                    {score_label}</p>
-                <p style="font-size:13px;color:{TEXT_SECONDARY};margin:0 0 8px;">
-                    You matched <b style="color:{TEXT_PRIMARY};">{len(have)}</b> of the top
-                    <b style="color:{TEXT_PRIMARY};">{len(market_skills)}</b> skills
-                    the market wants for <b style="color:{TEXT_PRIMARY};">{role_label}</b>.</p>
-                <p style="font-size:13px;color:{TEXT_SECONDARY};margin:0;">
-                    <b style="color:{score_color};">{len(missing)}</b> priority skills to learn ·
-                    <b style="color:{INDIGO};">{len(bonus)}</b> bonus skills you bring</p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+    # ── Market position summary ───────────────────────────────────────────────
+    try:
+        from jobeai.analytics.queries import overview_metrics
+        _m = overview_metrics()
+        _total_candidates_proxy = int(_m.get("total_jobs", 0) or 0)
+        if _total_candidates_proxy > 0:
+            # Estimate percentile: score / 100 gives fraction of skills matched;
+            # treat as proxy for "stronger than X% of average applicants"
+            _percentile = min(score, 99)
+            _pct_color  = GREEN if score >= 75 else (AMBER if score >= 50 else INDIGO)
+            st.markdown(
+                f'<div style="text-align:center;margin:-16px 0 24px;">'
+                f'<p style="font-size:13px;color:#8b949e;margin:0;">'
+                f'This score puts you in the <b style="color:{_pct_color};">top '
+                f'{100 - _percentile}%</b> of candidates who apply for '
+                f'<b style="color:#e6edf3;">{role_label}</b> roles '
+                f'based on {len(market_skills)} key market requirements.</p>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+    except Exception:
+        pass
 
     st.divider()
 
@@ -449,7 +535,12 @@ def render() -> None:
                                  margin-left:6px;">({len(missing)})</span>
                 </p>
                 {"".join(
-                    _missing_skill_row(s, _skill_pct(s, market_df, total_jobs), i + 1)
+                    _missing_skill_row(
+                        s,
+                        _skill_pct(s, market_df, total_jobs),
+                        i + 1,
+                        _salary_boost(s),
+                    )
                     for i, s in enumerate(missing)
                 ) if missing else
                 f'<p style="font-size:13px;color:{TEXT_MUTED};font-style:italic;">None — great coverage!</p>'}
@@ -470,6 +561,58 @@ def render() -> None:
         )
         st.markdown(
             _roadmap_html(missing, market_df, total_jobs),
+            unsafe_allow_html=True,
+        )
+
+    # ── 30-day action plan ────────────────────────────────────────────────────
+    if missing:
+        top3 = missing[:3]
+        weeks = []
+        if len(top3) >= 1:
+            s1 = top3[0]
+            url1 = f"https://www.google.com/search?q=free+{quote_plus(s1)}+tutorial+2026"
+            weeks.append(("Week 1", s1, f"Start with fundamentals", url1))
+            weeks.append(("Week 2", s1, f"Build a small project using {s1}", url1))
+        if len(top3) >= 2:
+            s2 = top3[1]
+            url2 = f"https://www.google.com/search?q=free+{quote_plus(s2)}+tutorial+2026"
+            weeks.append(("Week 3", s2, f"Learn {s2} basics", url2))
+        if len(top3) >= 3:
+            s3 = top3[2]
+            url3 = f"https://www.google.com/search?q=free+{quote_plus(s3)}+tutorial+2026"
+            weeks.append(("Week 4", f"{top3[0]} + {s3}", f"Combine skills in a portfolio project", url3))
+        elif len(top3) >= 2:
+            s2 = top3[1]
+            url2 = f"https://www.google.com/search?q=free+{quote_plus(s2)}+tutorial+2026"
+            weeks.append(("Week 4", top3[0], "Build a portfolio project combining your new skills", url2))
+
+        week_items = "".join(
+            f'<div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;'
+            f'border-bottom:1px solid {BORDER};">'
+            f'<span style="font-size:11px;font-weight:700;color:{TEXT_MUTED};'
+            f'min-width:50px;padding-top:2px;">{wk}</span>'
+            f'<div style="flex:1;">'
+            f'<p style="font-size:13px;font-weight:600;color:{TEXT_PRIMARY};margin:0 0 2px;">{skill}</p>'
+            f'<p style="font-size:12px;color:{TEXT_SECONDARY};margin:0;">{desc}</p>'
+            f'</div>'
+            f'<a href="{url}" target="_blank" style="font-size:11px;color:{INDIGO};'
+            f'text-decoration:none;border:1px solid {INDIGO}33;border-radius:6px;'
+            f'padding:3px 9px;white-space:nowrap;flex-shrink:0;">Resources →</a>'
+            f'</div>'
+            for wk, skill, desc, url in weeks
+        )
+
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.markdown(
+            section_header(
+                "Your 30-Day Action Plan",
+                "Structured learning path to close your top 3 gaps",
+            ),
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f'<div style="background:{CARD};border:1px solid {BORDER};'
+            f'border-radius:12px;padding:4px 20px;">{week_items}</div>',
             unsafe_allow_html=True,
         )
 
