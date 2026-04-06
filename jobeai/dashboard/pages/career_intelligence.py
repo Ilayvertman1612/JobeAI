@@ -142,10 +142,10 @@ def _step1() -> None:
             height=250,
             placeholder=(
                 "Example:\n\n"
-                "Senior Backend Engineer · 5 years experience\n"
-                "Python, FastAPI, PostgreSQL, Redis, Docker, AWS\n"
-                "Built data pipelines serving 10M users\n"
-                "B.Sc. Computer Science"
+                "Junior / Entry-level Software Developer\n"
+                "Python, JavaScript, React, SQL, Git, Docker\n"
+                "Built 3 personal projects, contributed to open source\n"
+                "B.Sc. Computer Science — graduating 2025"
             ),
             value=st.session_state.get("ci_cv", ""),
             label_visibility="collapsed",
@@ -164,14 +164,14 @@ def _step1() -> None:
 
     with col2:
         target_seniority = st.selectbox(
-            "Your seniority", _SENIORITY_OPTIONS, index=2, key="ci_sen_sel"
+            "Your seniority", _SENIORITY_OPTIONS, index=1, key="ci_sen_sel"
         )
 
     salary_target = st.slider(
         "Target salary (annual)",
         min_value=40_000,
         max_value=300_000,
-        value=st.session_state.get("ci_salary", 120_000),
+        value=st.session_state.get("ci_salary", 70_000),
         step=5_000,
         format="$%d",
     )
@@ -694,8 +694,8 @@ def render() -> None:
 
 def _render_inner() -> None:
     page_header(
-        "Career Intelligence",
-        "Paste your CV — get your market position, skill gaps, and top job matches in one place.",
+        "My Targeting Brief",
+        "Paste your CV — find out which skills to build next and which jobs to apply for, based on live market data.",
         "🎯",
     )
 
