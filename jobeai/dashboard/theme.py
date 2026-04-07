@@ -698,26 +698,31 @@ def apply_theme(fig: go.Figure, title: str = "", height: int = 340) -> go.Figure
     return apply(fig, title=title, height=height)
 
 
-def page_header(title: str, subtitle: str = "", badge: str = "") -> str:
-    """Full-width page header with optional live badge."""
-    badge_html = (
-        f'<span style="font-size:11px;font-weight:600;color:{GREEN};'
-        f'background:{GREEN_SOFT};border:1px solid rgba(16,185,129,0.25);'
-        f'border-radius:20px;padding:3px 10px;margin-left:12px;'
-        f'vertical-align:middle;">'
-        f'● {badge}</span>'
+def page_header(title: str, subtitle: str = "", badge: str = "") -> None:
+    """Full-width page header — renders directly via st.markdown()."""
+    import streamlit as _st
+    icon_html = (
+        f'<span style="font-size:26px;margin-right:8px;line-height:1;">{badge}</span>'
         if badge else ""
     )
-    return f"""
-    <div style="margin-bottom:24px;">
-        <h1 style="font-size:26px;font-weight:700;color:{TEXT_PRIMARY};
-                   margin:0 0 5px;font-family:Inter,-apple-system,sans-serif;
-                   letter-spacing:-0.02em;">
-            {title}{badge_html}
-        </h1>
-        <p style="font-size:14px;color:{TEXT_MUTED};margin:0;
-                  font-family:Inter,sans-serif;">{subtitle}</p>
-    </div>"""
+    sub_html = (
+        f'<p style="font-size:14px;color:{TEXT_MUTED};margin:0;'
+        f'line-height:1.6;max-width:640px;font-family:Inter,sans-serif;">{subtitle}</p>'
+        if subtitle else ""
+    )
+    _st.markdown(
+        f'<div style="padding:20px 0 16px;">'
+        f'<div style="display:flex;align-items:center;gap:2px;margin-bottom:6px;">'
+        f'{icon_html}'
+        f'<h1 style="font-size:26px;font-weight:800;color:{TEXT_PRIMARY};'
+        f'letter-spacing:-0.5px;margin:0;font-family:Inter,-apple-system,sans-serif;">'
+        f'{title}</h1>'
+        f'</div>'
+        f'{sub_html}'
+        f'<div style="height:1px;background:{BORDER};margin-top:14px;"></div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
 
 
 # ── 2026 Design Refresh ───────────────────────────────────────────────────────

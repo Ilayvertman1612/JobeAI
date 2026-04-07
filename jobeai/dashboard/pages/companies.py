@@ -49,9 +49,7 @@ def render() -> None:
 
 
 def _render_inner() -> None:
-    st.title("🏢 Company Intelligence")
-    st.caption("Who is hiring the most — ranked by job count, salary, and remote-friendliness")
-    st.divider()
+    page_header("Where to Apply", "Who is hiring the most — ranked by job count, salary, and remote-friendliness", "🏢")
 
     with st.spinner("Loading company data…"):
         try:

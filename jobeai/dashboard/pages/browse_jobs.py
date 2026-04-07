@@ -20,7 +20,7 @@ from jobeai.dashboard.theme import (
     AMBER, BORDER, BORDER_ACT, CARD, CYAN, GREEN, INDIGO,
     PALETTE, ROSE, REMOTE_COLORS, SENIORITY_COLORS,
     TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-    company_color,
+    company_color, page_header,
 )
 
 PAGE_SIZE = 25
@@ -333,9 +333,7 @@ def render() -> None:
 def _render_inner() -> None:
     _init_state()
 
-    st.title("🔍 Job Explorer")
-    st.caption("Search and filter real-time job postings · Saves last until you close the browser tab")
-    st.divider()
+    page_header("Browse All Jobs", "Search and filter real-time job postings across all sources", "📋")
 
     # ── Search history chips ──────────────────────────────────────────────────
     history: list[str] = st.session_state.get("search_history", [])
@@ -541,9 +539,17 @@ div[data-testid="stTextInput"] input::placeholder {
             pass
 
     if total == 0 or page_df.empty:
-        st.warning(
-            "No jobs match your current filters. Try broadening the search.",
-            icon="\u26a0\ufe0f",
+        search_label = f' for &quot;{search}&quot;' if search else ""
+        st.markdown(
+            f'<div style="text-align:center;padding:60px 24px;'
+            f'background:#0d1117;border:1px solid #21262d;border-radius:14px;margin-top:16px;">'
+            f'<div style="font-size:48px;margin-bottom:16px;">🔍</div>'
+            f'<h3 style="color:#e6edf3;font-size:18px;font-weight:700;margin:0 0 8px;">'
+            f'No jobs found{search_label}</h3>'
+            f'<p style="color:#8b949e;font-size:14px;margin:0 0 16px;">'
+            f'Try a different search term or clear your filters.</p>'
+            f'</div>',
+            unsafe_allow_html=True,
         )
         return
 

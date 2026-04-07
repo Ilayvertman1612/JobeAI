@@ -287,14 +287,61 @@ st.markdown(f"""
   /* ── Plotly charts ── */
   .js-plotly-plot .plotly {{ border-radius: 10px; }}
 
+  /* ── Buttons ── */
+  .stButton > button {{
+    background: rgba(99,102,241,0.12) !important;
+    border: 1px solid rgba(99,102,241,0.28) !important;
+    color: #a5b4fc !important;
+    border-radius: 8px !important;
+    font-weight: 600 !important;
+    font-size: 13px !important;
+    transition: all 0.15s ease !important;
+  }}
+  .stButton > button:hover {{
+    background: rgba(99,102,241,0.22) !important;
+    border-color: {INDIGO} !important;
+    color: #c7d2fe !important;
+  }}
+  .stButton > button[kind="primary"] {{
+    background: {INDIGO} !important;
+    border-color: {INDIGO} !important;
+    color: white !important;
+  }}
+  .stButton > button[kind="primary"]:hover {{
+    background: #4f46e5 !important;
+    border-color: #4f46e5 !important;
+  }}
+
+  /* ── File uploader ── */
+  [data-testid="stFileUploader"] {{
+    background: #0d1117 !important;
+    border: 2px dashed #30363d !important;
+    border-radius: 12px !important;
+  }}
+  [data-testid="stFileUploader"]:hover {{
+    border-color: {INDIGO} !important;
+  }}
+
+  /* ── Slider ── */
+  [data-testid="stSlider"] [role="slider"] {{
+    background: {INDIGO} !important;
+    border-color: {INDIGO} !important;
+  }}
+
   /* ── Scrollbar ── */
   ::-webkit-scrollbar {{ width: 6px; height: 6px; }}
-  ::-webkit-scrollbar-track {{ background: transparent; }}
+  ::-webkit-scrollbar-track {{ background: #0d1117; }}
   ::-webkit-scrollbar-thumb {{
-    background: {BORDER_ACT};
+    background: #30363d;
     border-radius: 3px;
   }}
-  ::-webkit-scrollbar-thumb:hover {{ background: #52525b; }}
+  ::-webkit-scrollbar-thumb:hover {{ background: #484f58; }}
+
+  /* ── Pulse animation for live indicators ── */
+  @keyframes pulse {{
+    0%, 100% {{ opacity: 1; }}
+    50%       {{ opacity: 0.4; }}
+  }}
 
   /* ── Number input ── */
   [data-testid="stNumberInput"] input {{
@@ -392,8 +439,10 @@ with st.sidebar:
             <div style="background:#161b22;border:1px solid #21262d;
                          border-radius:10px;padding:14px 16px;margin:4px 0 8px;">
                 <div style="display:flex;align-items:center;gap:6px;margin-bottom:12px;">
-                    <span class="live-dot"></span>
-                    <span style="font-size:11px;color:#8b949e;">Live &middot; {last_run}</span>
+                    <div style="width:7px;height:7px;background:#10b981;border-radius:50%;
+                                animation:pulse 2s infinite;flex-shrink:0;"></div>
+                    <span style="font-size:11px;color:#10b981;font-weight:600;">Live data</span>
+                    <span style="font-size:11px;color:#484f58;margin-left:4px;">· {last_run}</span>
                 </div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                     <div>

@@ -51,9 +51,7 @@ def render() -> None:
     except Exception:
         last_run = "unknown"
 
-    st.title("📬 Weekly Market Digest")
-    st.caption(f"Curated intelligence brief on the global tech job market · Snapshot · {last_run}")
-    st.divider()
+    page_header("Market Digest", f"Curated intelligence brief on the global tech job market · {last_run}", "📬")
 
     try:
         m = _metrics()

@@ -17,6 +17,7 @@ from jobeai.dashboard.theme import (
     AMBER, BORDER, CARD, CYAN, GREEN, INDIGO, PALETTE, PURPLE, ROSE,
     TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
     AMBER_SOFT, CYAN_SOFT, GREEN_SOFT, INDIGO_SOFT, ROSE_SOFT,
+    page_header,
 )
 
 CACHE_TTL = 300
@@ -202,13 +203,7 @@ def render() -> None:
 
 
 def _render_inner() -> None:
-    st.markdown(
-        f'<h1 style="color:{TEXT_PRIMARY};font-size:26px;font-weight:700;'
-        f'letter-spacing:-0.02em;margin:0 0 4px;">🚀 Get Hired in 60 Days</h1>'
-        f'<p style="color:{TEXT_MUTED};font-size:14px;margin:0 0 24px;">'
-        f'Your personalised roadmap based on {_total_jobs_for_category(None):,} real job postings</p>',
-        unsafe_allow_html=True,
-    )
+    page_header("My 60-Day Plan", f"Your personalised roadmap based on {_total_jobs_for_category(None):,} real job postings", "🚀")
 
     # ── STEP 1: Situation ──────────────────────────────────────────────────────
     situation = st.session_state.get("plan_situation")

@@ -15,6 +15,7 @@ import streamlit as st
 
 from jobeai.analytics import queries
 from jobeai.dashboard import theme
+from jobeai.dashboard.theme import page_header
 
 CACHE_TTL = 300
 
@@ -30,9 +31,7 @@ def _vs_salary():    return queries.skills_vs_salary(20)
 
 
 def render():
-    st.title("🔧 Skills & AI")
-    st.caption("Most demanded skills extracted from job descriptions")
-    st.divider()
+    page_header("What's Being Hired", "Most demanded skills extracted from job descriptions · ranked by market mentions", "🔧")
 
     with st.spinner("Loading skills data…"):
         try:

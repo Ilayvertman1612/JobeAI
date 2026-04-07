@@ -21,7 +21,7 @@ from jobeai.analytics import queries
 from jobeai.dashboard.theme import (
     AMBER, BORDER, CARD, CYAN, GREEN, INDIGO, PURPLE,
     TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-    section_header,
+    page_header, section_header,
 )
 from jobeai.db.session import get_engine
 
@@ -135,9 +135,7 @@ def render() -> None:
 
 
 def _render_inner() -> None:
-    st.title("🔧 Data Pipeline Status")
-    st.caption("Live transparency into our data collection, AI enrichment, and database health")
-    st.divider()
+    page_header("Data Status", "Live transparency into data collection, AI enrichment, and database health", "⚙️")
 
     with st.spinner("Loading pipeline status…"):
         freshness = _source_freshness()

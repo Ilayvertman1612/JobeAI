@@ -58,9 +58,7 @@ def _salary_tag(job: dict) -> str:
 def render() -> None:
     _init()
 
-    st.title("🔖 Saved Jobs")
-    st.caption("Your personal shortlist — persisted for this session")
-    st.divider()
+    page_header("My Saved Jobs", "Your personal shortlist — persisted for this browser session", "🔖")
 
     saved: dict = st.session_state["saved_jobs"]
 

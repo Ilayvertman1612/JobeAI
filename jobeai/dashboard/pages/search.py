@@ -42,6 +42,7 @@ from jobeai.dashboard.theme import (
     AMBER, BORDER, BORDER_ACT, CARD, CARD_HOVER, CYAN, GREEN, INDIGO,
     INDIGO_SOFT, PURPLE, ROSE, SENIORITY_COLORS, REMOTE_COLORS,
     TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    page_header,
 )
 
 PAGE_SIZE = 20
@@ -391,9 +392,7 @@ def render() -> None:
     total_jobs = len(jobs_df)
 
     # ── Page header ────────────────────────────────────────────────────────────
-    st.title("⌘ Find Your Next Role")
-    st.caption(f"Search {total_jobs:,} live job postings by title, skill, company, salary, or plain language")
-    st.divider()
+    page_header("Find Your Next Role", f"Search {total_jobs:,} live job postings by title, skill, company, salary, or plain language", "🔍")
 
     # Command bar — centered 70% width
     _, bar_col, _ = st.columns([1, 5, 1])

@@ -174,7 +174,9 @@ def _hero(
                         color:#e6edf3!important;letter-spacing:-0.04em!important;
                         line-height:1.1!important;margin:0 0 8px!important;">
                 Stop applying blind.<br>
-                <span style="color:#6366f1;">Start knowing what the market wants.</span>
+                <span style="background:linear-gradient(135deg,#6366f1,#8b5cf6);
+                              -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+                              background-clip:text;">Start knowing what the market wants.</span>
             </h1>
             <p style="font-size:15px;color:#6b7280;margin:0 0 24px;">
                 Live data from {total_jobs:,} job postings — see which skills get hired, where to apply, and what to earn.</p>
@@ -276,6 +278,42 @@ def render() -> None:
         top_company  = str(stats.get("top_company", "") or ""),
         last_updated = last_run,
     )
+
+    # ── Gradient divider ─────────────────────────────────────────────────────
+    st.markdown(
+        '<div style="height:1px;background:linear-gradient(90deg,#6366f1,rgba(99,102,241,0));'
+        'margin:0 0 24px;"></div>',
+        unsafe_allow_html=True,
+    )
+
+    # ── 4 stat cards ─────────────────────────────────────────────────────────
+    def _stat_card(label: str, value: str, subtitle: str, color: str = "#8b949e") -> str:
+        return (
+            f'<div style="background:#0d1117;border:1px solid #21262d;'
+            f'border-radius:12px;padding:18px 20px;height:100%;">'
+            f'<div style="font-size:10px;color:#484f58;font-weight:600;'
+            f'letter-spacing:0.09em;text-transform:uppercase;margin-bottom:8px;">{label}</div>'
+            f'<div style="font-size:28px;font-weight:800;color:#e6edf3;'
+            f'letter-spacing:-1px;line-height:1;margin-bottom:6px;">{value}</div>'
+            f'<div style="font-size:12px;color:{color};">{subtitle}</div>'
+            f'</div>'
+        )
+
+    _ext       = int(m.get("extracted", 0))
+    _ext_pct   = round(_ext / max(total, 1) * 100)
+    _n_co      = int(m.get("total_companies", 0))
+
+    sc1, sc2, sc3, sc4 = st.columns(4, gap="small")
+    with sc1:
+        st.markdown(_stat_card("Total jobs", f"{total:,}", "across 8 sources · 19 countries", "#8b949e"), unsafe_allow_html=True)
+    with sc2:
+        st.markdown(_stat_card("AI extracted", f"{_ext:,}", f"✦ {_ext_pct}% fully analyzed", "#6366f1"), unsafe_allow_html=True)
+    with sc3:
+        st.markdown(_stat_card("Skills tracked", f"{n_skills:,}", "unique tech skills indexed", "#8b949e"), unsafe_allow_html=True)
+    with sc4:
+        st.markdown(_stat_card("Companies", f"{_n_co:,}", "actively hiring", "#10b981"), unsafe_allow_html=True)
+
+    st.markdown("<div style='margin-bottom:24px;'></div>", unsafe_allow_html=True)
 
     # ── Today's story callout ─────────────────────────────────────────────────
     story = _today_story()
