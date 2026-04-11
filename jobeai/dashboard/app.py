@@ -546,7 +546,11 @@ if not st.session_state.get("banner_dismissed"):
                 st.rerun()
 
 
-# ── Route (render page FIRST so content is visible under any overlay) ─────────
+# ── Welcome banner (first visit only, shown above page content) ───────────────
+if not st.session_state.get("onboarded"):
+    _show_welcome_banner()
+
+# ── Route ─────────────────────────────────────────────────────────────────────
 try:
     _pg.run()
 except Exception as _page_exc:
@@ -557,7 +561,3 @@ except Exception as _page_exc:
     if st.button("🔄 Reload page"):
         st.cache_data.clear()
         st.rerun()
-
-# ── Welcome banner (first visit only, shown above page content) ───────────────
-if not st.session_state.get("onboarded"):
-    _show_welcome_banner()

@@ -36,6 +36,13 @@ def _metrics():
     return queries.overview_metrics()
 
 @st.cache_data(ttl=CACHE_TTL)
+def _extraction_progress():
+    try:
+        return queries.extraction_progress()
+    except Exception:
+        return {"total": 0, "done": 0, "pending": 0, "failed": 0}
+
+@st.cache_data(ttl=CACHE_TTL)
 def _hero_stats():
     try:
         return queries.hero_stats()
@@ -299,7 +306,8 @@ def render() -> None:
             f'</div>'
         )
 
-    _ext       = int(m.get("extracted", 0))
+    _ep        = _extraction_progress()
+    _ext       = int(_ep.get("done", 0))
     _ext_pct   = round(_ext / max(total, 1) * 100)
     _n_co      = int(m.get("total_companies", 0))
 
