@@ -178,123 +178,108 @@ def render_job_card(job: dict, search_term: str = "") -> str:
         salary_str   = "Salary not disclosed"
         salary_color = "#484f58"
 
-    # Remote badge
-    r_info = _REMOTE_BADGES.get(remote.lower() if remote else "")
-    remote_html = (
-        f'<span style="font-size:11px;padding:2px 9px;'
-        f'background:{r_info[1]};color:{r_info[2]};'
-        f'border-radius:4px;font-weight:600;">{r_info[0]}</span>'
-    ) if r_info else ""
+    # Remote badge (Component 2 style)
+    remote_lower = remote.lower() if remote else ""
+    if remote_lower == "remote":
+        remote_badge = '<span class="jb2-badge jb2-remote-yes">Remote</span>'
+    elif remote_lower == "hybrid":
+        remote_badge = '<span class="jb2-badge jb2-remote-hybrid">Hybrid</span>'
+    elif remote_lower in ("onsite", "on-site"):
+        remote_badge = '<span class="jb2-badge jb2-remote-onsite">On-site</span>'
+    else:
+        remote_badge = ""
 
     # Seniority badge
-    sen_color = _SEN_COLORS.get(seniority.lower(), "#484f58") if seniority else ""
-    seniority_html = (
-        f'<span style="font-size:11px;padding:2px 9px;'
-        f'background:rgba(0,0,0,0.35);color:{sen_color};'
-        f'border:1px solid {sen_color}40;'
-        f'border-radius:4px;font-weight:600;text-transform:capitalize;">'
-        f'{seniority}</span>'
-    ) if seniority and seniority.lower() not in ("", "none", "unknown", "nan", "unspecified") else ""
+    sen_lower = seniority.lower() if seniority else ""
+    if sen_lower in ("junior", "entry"):
+        sen_badge = f'<span class="jb2-badge jb2-sen-junior">{seniority.title()}</span>'
+    elif sen_lower == "mid":
+        sen_badge = '<span class="jb2-badge jb2-sen-mid">Mid</span>'
+    elif sen_lower == "senior":
+        sen_badge = '<span class="jb2-badge jb2-sen-senior">Senior</span>'
+    elif sen_lower in ("lead", "staff", "principal", "director"):
+        sen_badge = f'<span class="jb2-badge jb2-sen-lead">{seniority.title()}</span>'
+    elif sen_lower == "intern":
+        sen_badge = '<span class="jb2-badge jb2-sen-intern">Intern</span>'
+    else:
+        sen_badge = ""
 
-    # Skill pills
-    skill_pills = ""
-    for skill in skills:
-        skill_pills += (
-            f'<span style="display:inline-block;'
-            f'background:rgba(99,102,241,0.10);'
-            f'border:1px solid rgba(99,102,241,0.22);'
-            f'color:#a5b4fc;border-radius:4px;'
-            f'padding:2px 8px;font-size:11px;margin:2px;font-weight:500;">'
-            f'{escape(skill)}</span>'
-        )
+    # Salary display
+    if has_min and has_max:
+        sal_html = f'<span class="jb2-salary">${int(float(sal_min))//1000}k – ${int(float(sal_max))//1000}k</span>'
+    elif has_min:
+        sal_html = f'<span class="jb2-salary">From ${int(float(sal_min))//1000}k</span>'
+    else:
+        sal_html = '<span class="jb2-salary-na">Salary not disclosed</span>'
+
+    # Skills
+    skill_items = "".join(f'<span class="jb2-skill">{escape(s)}</span>' for s in skills)
     remaining = len(raw_skills) - 6 if isinstance(raw_skills, list) else 0
     if remaining > 0:
-        skill_pills += (
-            f'<span style="color:#484f58;font-size:11px;margin-left:4px;">'
-            f'+{remaining} more</span>'
-        )
-
-    # AI analyzed badge
-    ai_badge = (
-        '<span style="font-size:10px;padding:2px 7px;'
-        'background:rgba(99,102,241,0.08);color:#6366f1;'
-        'border-radius:3px;font-weight:600;margin-left:6px;">'
-        '✦ AI analyzed</span>'
-    ) if ai_done else ""
+        skill_items += f'<span class="jb2-skill-more">+{remaining} more</span>'
+    skills_row = (
+        f'<div class="jb2-skills">{skill_items}</div>'
+        if skill_items else
+        '<div class="jb2-no-skills">No skills extracted yet</div>'
+    )
 
     # Time ago
     time_str, time_color = _time_ago(scraped)
+    date_html = f'<span class="jb2-date" style="color:{time_color};">{time_str}</span>' if time_str else '<span class="jb2-date">—</span>'
 
-    # Location display
+    # Location
     loc_parts = []
     if flag and country:
         loc_parts.append(f"{flag} {country}")
     elif location:
-        loc_parts.append(f"📍 {location[:35]}")
-    loc_display = " · ".join(loc_parts)
+        loc_parts.append(f"📍 {location[:30]}")
+    loc_str = " · ".join(loc_parts)
 
-    # Title with search highlight
+    # Title highlight
     t_hl  = _hl(title,   search_term)
     co_hl = _hl(company, search_term)
 
     # Apply button
     apply_btn = (
-        f'<a href="{url}" target="_blank" style="'
-        f'display:inline-flex;align-items:center;gap:6px;'
-        f'padding:7px 16px;'
-        f'background:rgba(99,102,241,0.14);'
-        f'border:1px solid rgba(99,102,241,0.38);'
-        f'border-radius:6px;color:#a5b4fc;'
-        f'font-size:12px;font-weight:600;'
-        f'text-decoration:none;white-space:nowrap;">'
-        f'Apply Now →</a>'
+        f'<a class="jb2-btn-apply" href="{url}" target="_blank">Apply →</a>'
     ) if url else ""
 
-    # Description snippet with search highlight
-    desc_html = (
-        f'<p style="font-size:12px;color:#8b949e;margin:0 0 12px;'
-        f'line-height:1.6;display:-webkit-box;-webkit-line-clamp:2;'
-        f'-webkit-box-orient:vertical;overflow:hidden;">'
-        f'{_hl(desc, search_term)}</p>'
-    ) if desc and desc != "No description available" else ""
+    # NEW badge for recent jobs
+    new_badge = '<span class="jb2-new">NEW</span>' if time_str and ("h ago" in time_str or "Just" in time_str) else ""
 
-    # Build as compact single-line HTML — multi-line indented strings trigger
-    # Streamlit's Markdown parser to treat 4-space-indented lines as code blocks.
+    # Accent color from company color
+    accent_color = color
+
+    # Meta row: location sep remote sep seniority sep salary
+    sep = '<span class="jb2-sep"></span>'
+    meta_parts = []
+    if loc_str:
+        meta_parts.append(f'<span class="jb2-meta-item">{loc_str}</span>')
+    if remote_badge:
+        meta_parts.append(remote_badge)
+    if sen_badge:
+        meta_parts.append(sen_badge)
+    meta_parts.append(sal_html)
+    meta_html = sep.join(meta_parts)
+
     return (
-        f'<div style="background:#0d1117;border:1px solid #21262d;border-radius:12px;'
-        f'padding:20px 22px;margin:6px 0;transition:border-color 0.15s,box-shadow 0.15s;"'
-        f' onmouseover="this.style.borderColor=\'#6366f1\';this.style.boxShadow=\'0 0 0 1px rgba(99,102,241,0.18)\'"'
-        f' onmouseout="this.style.borderColor=\'#21262d\';this.style.boxShadow=\'none\'">'
-        f'<div style="display:flex;gap:14px;align-items:flex-start;">'
-        # Company avatar
-        f'<div style="width:44px;height:44px;border-radius:10px;background:{color};min-width:44px;'
-        f'display:flex;align-items:center;justify-content:center;'
-        f'font-size:18px;font-weight:800;color:white;letter-spacing:-1px;">{initial}</div>'
-        # Main content
-        f'<div style="flex:1;min-width:0;">'
-        # Row 1: title + badges
-        f'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">'
-        f'<span style="font-size:16px;font-weight:700;color:#e6edf3;letter-spacing:-0.3px;">{t_hl}</span>'
-        f'{seniority_html}{ai_badge}'
+        f'<div class="jb2-card">'
+        f'<div class="jb2-accent" style="background:{accent_color};"></div>'
+        f'{new_badge}'
+        f'<div class="jb2-body">'
+        f'<div class="jb2-circle" style="background:{color};">{initial}</div>'
+        f'<div class="jb2-content">'
+        f'<div class="jb2-title">{t_hl}</div>'
+        f'<div class="jb2-company">{co_hl}</div>'
+        f'<div class="jb2-meta">{meta_html}</div>'
         f'</div>'
-        # Row 2: company · location · time
-        f'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">'
-        f'<a href="?company={urllib.parse.quote_plus(company)}" target="_self"'
-        f' style="font-size:13px;color:#c9d1d9;font-weight:600;text-decoration:none;">{co_hl}</a>'
-        + (f'<span style="color:#30363d">·</span><span style="font-size:12px;color:#8b949e;">{loc_display}</span>' if loc_display else '')
-        + (f'<span style="color:#30363d">·</span><span style="font-size:11px;color:{time_color};">{time_str}</span>' if time_str else '')
-        + '</div>'
-        # Row 3: salary + remote
-        f'<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">'
-        f'<span style="font-size:14px;font-weight:700;color:{salary_color};">💰 {salary_str}</span>'
-        f'{remote_html}</div>'
-        # Row 4: skill pills
-        + (f'<div style="margin-bottom:10px;">{skill_pills}</div>' if skill_pills else '')
-        # Row 5: description
-        + desc_html
-        # Row 6: apply button
-        + f'<div style="display:flex;justify-content:flex-end;">{apply_btn}</div>'
-        + '</div></div></div>'
+        f'</div>'
+        f'{skills_row}'
+        f'<div class="jb2-footer">'
+        f'{date_html}'
+        f'<div class="jb2-actions">{apply_btn}</div>'
+        f'</div>'
+        f'</div>'
     )
 
 

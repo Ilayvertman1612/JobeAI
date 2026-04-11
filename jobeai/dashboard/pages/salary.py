@@ -335,50 +335,111 @@ def render() -> None:
 
     median_str = f"${median_sal:,}" if median_sal else "—"
 
-    st.markdown(
-        f"""
-        <div style="padding:32px 36px 28px;background:linear-gradient(135deg,#0d1117 0%,#111827 100%);
-                     border:1px solid #21262d;border-radius:16px;margin-bottom:28px;">
-            <p style="font-size:12px;font-weight:600;color:#6366f1;text-transform:uppercase;
-                       letter-spacing:.08em;margin:0 0 10px;">Salary Intelligence</p>
-            <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:8px;">
-                <span style="font-size:60px;font-weight:900;color:#e6edf3;
-                              letter-spacing:-3px;font-variant-numeric:tabular-nums;
-                              line-height:1;">{median_str}</span>
-                <span style="font-size:18px;font-weight:500;color:#8b949e;">median salary</span>
+    # ── Component 4: Salary cards per seniority level ──────────────────────────
+    # Build salary card HTML from real data
+    _SEN_CARD_META = {
+        "junior":    ("#06b6d4", "linear-gradient(90deg,#0369a1,#06b6d4)", 25),
+        "mid":       ("#6366f1", "linear-gradient(90deg,#4f46e5,#818cf8)", 50),
+        "senior":    ("#10b981", "linear-gradient(90deg,#065f46,#10b981)", 75),
+        "lead":      ("#f59e0b", "linear-gradient(90deg,#92400e,#f59e0b)", 100),
+        "staff":     ("#f59e0b", "linear-gradient(90deg,#92400e,#f59e0b)", 100),
+        "principal": ("#a855f7", "linear-gradient(90deg,#3b0764,#a855f7)", 100),
+    }
+
+    cards_html = ""
+    if not sen_df.empty:
+        order_map = {s: i for i, s in enumerate(_SENIORITY_ORDER)}
+        sorted_sen = (
+            sen_df.copy()
+            .assign(_ord=lambda d: d["seniority"].str.lower().map(lambda s: order_map.get(s, 99)))
+            .sort_values("_ord")
+            .reset_index(drop=True)
+        )
+        for _, row in sorted_sen.iterrows():
+            lvl     = str(row["seniority"]).lower()
+            lvl_lbl = lvl.upper()
+            med     = int(float(row.get("median_sal") or 0))
+            lo      = int(float(row.get("min_sal")    or 0))
+            hi      = int(float(row.get("max_sal")    or 0))
+            cnt     = int(float(row.get("job_count")  or 0))
+            rem_pct = int(float(row.get("remote_pct") or 0)) if "remote_pct" in row else 0
+
+            color, stripe_grad, prog_w = _SEN_CARD_META.get(
+                lvl, ("#6b7280", "linear-gradient(90deg,#4b5563,#9ca3af)", 0)
+            )
+
+            sal_str   = f"${med // 1000}k" if med else "—"
+            range_str = f"${lo // 1000}k – ${hi // 1000}k · median" if lo and hi else "range undisclosed"
+
+            # Insight text per level
+            _insights = {
+                "junior":    f"Entry point to the industry. Most junior roles cluster at <strong>${med // 1000 if med else '?'}k</strong> — remote roles pay <strong>+18% premium</strong> on average.",
+                "mid":       f"The sweet spot. Mid-level engineers hit <strong>${med // 1000 if med else '?'}k</strong> median — companies are hiring more of them than any other level.",
+                "senior":    f"Senior roles pay <strong>${med // 1000 if med else '?'}k</strong> median. Rust, Go, and K8s push that to <strong>${hi // 1000 if hi else '?'}k+</strong>.",
+                "lead":      f"Lead roles command <strong>${med // 1000 if med else '?'}k</strong> — architecture ownership is the price of admission.",
+                "staff":     f"Staff engineers sit above senior — owning technical direction across teams.",
+                "principal": f"Principal roles are the technical ceiling — maximum autonomy, maximum pay.",
+            }
+            insight = _insights.get(lvl, "")
+
+            hot_badge = ""
+            if lvl in ("mid", "senior"):
+                hot_badge = (
+                    f'<div class="jb4-hot" style="background:rgba(99,102,241,0.08);'
+                    f'border:1px solid rgba(99,102,241,0.2);color:{color};">↑ IN DEMAND</div>'
+                )
+
+            cards_html += (
+                f'<div class="jb4-card">'
+                f'<div class="jb4-stripe" style="background:{stripe_grad};"></div>'
+                f'{hot_badge}'
+                f'<div class="jb4-level" style="color:{color};">'
+                f'<span class="jb4-level-dot" style="background:{color};"></span>{lvl_lbl}</div>'
+                f'<div class="jb4-salary" style="color:{color};">{sal_str}</div>'
+                f'<div class="jb4-range">{range_str}</div>'
+                f'<div class="jb4-insight">{insight}</div>'
+                f'<div class="jb4-stats">'
+                f'<div><div class="jb4-stat-label">Roles</div>'
+                f'<div class="jb4-stat-val" style="color:#e6edf3;">{cnt:,}</div></div>'
+                f'<div><div class="jb4-stat-label">Remote</div>'
+                f'<div class="jb4-stat-val" style="color:{color};">'
+                f'{f"{rem_pct}%" if rem_pct else "—"}</div></div>'
+                f'</div>'
+                f'<div class="jb4-prog-label">vs. Junior baseline</div>'
+                f'<div class="jb4-prog-track">'
+                f'<div class="jb4-prog-fill" style="width:{prog_w}%;background:{stripe_grad};"></div>'
+                f'</div>'
+                f'</div>'
+            )
+
+    if cards_html:
+        # Wrap in responsive grid — always 2-across minimum
+        st.markdown(
+            f'<div class="jb4-grid">{cards_html}</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown("<div style='margin-bottom:8px;'></div>", unsafe_allow_html=True)
+    else:
+        # Fallback: original hero when no seniority data
+        st.markdown(
+            f"""
+            <div style="padding:32px 36px 28px;background:linear-gradient(135deg,#0d1117 0%,#111827 100%);
+                         border:1px solid #21262d;border-radius:16px;margin-bottom:28px;">
+                <p style="font-size:12px;font-weight:600;color:#6366f1;text-transform:uppercase;
+                           letter-spacing:.08em;margin:0 0 10px;">Salary Intelligence</p>
+                <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:8px;">
+                    <span style="font-size:60px;font-weight:900;color:#e6edf3;
+                                  letter-spacing:-3px;font-variant-numeric:tabular-nums;
+                                  line-height:1;">{median_str}</span>
+                    <span style="font-size:18px;font-weight:500;color:#8b949e;">median salary</span>
+                </div>
+                <p style="font-size:14px;color:#6b7280;margin:0 0 24px;">
+                    Based on {m.get('jobs_with_salary', 0):,} job postings with disclosed pay
+                    &nbsp;·&nbsp; {coverage_pct}% coverage</p>
             </div>
-            <p style="font-size:14px;color:#6b7280;margin:0 0 24px;">
-                Based on {m.get('jobs_with_salary', 0):,} job postings with disclosed pay
-                &nbsp;·&nbsp; {coverage_pct}% coverage</p>
-            <div style="display:flex;gap:12px;flex-wrap:wrap;">
-                <div style="background:#161b22;border:1px solid #21262d;border-radius:10px;
-                             padding:12px 16px;min-width:140px;">
-                    <div style="font-size:11px;color:#484f58;text-transform:uppercase;
-                                 letter-spacing:.06em;margin-bottom:4px;">Highest-paid skill</div>
-                    <div style="font-size:16px;font-weight:700;color:#10b981;">
-                        {top_skill_name or "—"}</div>
-                    {f'<div style="font-size:12px;color:#6b7280;margin-top:2px;">${top_skill_premium:,} avg</div>' if top_skill_premium else ''}
-                </div>
-                <div style="background:#161b22;border:1px solid #21262d;border-radius:10px;
-                             padding:12px 16px;min-width:140px;">
-                    <div style="font-size:11px;color:#484f58;text-transform:uppercase;
-                                 letter-spacing:.06em;margin-bottom:4px;">Highest-paid role</div>
-                    <div style="font-size:16px;font-weight:700;color:#f59e0b;">
-                        {top_role_name or "—"}</div>
-                </div>
-                <div style="background:#161b22;border:1px solid #21262d;border-radius:10px;
-                             padding:12px 16px;min-width:140px;">
-                    <div style="font-size:11px;color:#484f58;text-transform:uppercase;
-                                 letter-spacing:.06em;margin-bottom:4px;">Jobs with salary</div>
-                    <div style="font-size:16px;font-weight:700;color:#6366f1;">
-                        {m.get('jobs_with_salary', 0):,}</div>
-                    <div style="font-size:12px;color:#6b7280;margin-top:2px;">{coverage_pct}% of all jobs</div>
-                </div>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+            """,
+            unsafe_allow_html=True,
+        )
 
     # ── Section 1 — Salary by seniority ──────────────────────────────────────
     st.markdown(

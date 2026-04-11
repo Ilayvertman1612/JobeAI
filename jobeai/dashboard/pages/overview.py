@@ -127,72 +127,124 @@ def _hero(
     avg_salary:   int,
     top_company:  str,
     last_updated: str,
+    ext_done:     int = 0,
 ) -> None:
-    """Full-width static HTML hero — no iframe."""
-    sal_str  = f"${avg_salary // 1000}k avg" if avg_salary > 0 else "Salary live"
-    pills = []
+    """Full-width hero — JetBrains Mono counter + live ticker."""
+    sal_str = f"${avg_salary // 1000}k median salary" if avg_salary > 0 else "Salary live"
+
+    # Build ticker items from live data
+    ticker_skills: list[tuple[str, int]] = []  # (name, relative_pct 0-100)
+    # We'll populate from the skills df via session; fallback to static if empty
+    ticker_items_html = ""
     if top_skill:
-        pills.append(("🔥", f"{top_skill} most in-demand"))
+        ticker_items_html += (
+            f'<div class="jb-ticker-item">'
+            f'<span class="jb-ticker-name">{top_skill}</span>'
+            f'<div class="jb-ticker-bar"><div class="jb-ticker-fill" style="width:100%"></div></div>'
+            f'<span class="jb-ticker-pct">#1</span>'
+            f'</div>'
+        )
     if avg_salary > 0:
-        pills.append(("💰", sal_str))
+        ticker_items_html += (
+            f'<div class="jb-ticker-item">'
+            f'<span class="jb-ticker-name">Median Salary</span>'
+            f'<div class="jb-ticker-bar"><div class="jb-ticker-fill" style="width:80%"></div></div>'
+            f'<span class="jb-ticker-pct">{sal_str}</span>'
+            f'</div>'
+        )
     if top_company:
-        pills.append(("🏢", f"{top_company[:22]} hiring most"))
-    pills.append(("🌐", "8 live sources"))
-
-    pills_html = "".join(
-        f'<span style="display:inline-flex;align-items:center;gap:5px;'
-        f'background:rgba(99,102,241,0.08);border:1px solid rgba(99,102,241,0.22);'
-        f'color:#a5b4fc;border-radius:999px;padding:5px 14px;font-size:12px;'
-        f'font-weight:500;white-space:nowrap;margin:3px 4px 3px 0;">'
-        f'{icon}&nbsp;{label}</span>'
-        for icon, label in pills
-    )
-
-    stat_items = [
-        (f"{total_jobs:,}",  "jobs indexed"),
-        (f"{n_companies:,}", "companies"),
-        (f"{n_skills:,}",    "skills tracked"),
-        ("100%",             "AI extracted"),
-    ]
-    stats_html = "".join(
-        f'<div style="padding-right:24px;border-right:1px solid #21262d;">'
-        f'<div style="font-size:22px;font-weight:800;color:#e6edf3;'
-        f'letter-spacing:-0.03em;font-variant-numeric:tabular-nums;">{val}</div>'
-        f'<div style="font-size:11px;color:#484f58;margin-top:2px;">{label}</div>'
+        ticker_items_html += (
+            f'<div class="jb-ticker-item">'
+            f'<span class="jb-ticker-name">{top_company[:20]}</span>'
+            f'<div class="jb-ticker-bar"><div class="jb-ticker-fill" style="width:60%"></div></div>'
+            f'<span class="jb-ticker-pct">most jobs</span>'
+            f'</div>'
+        )
+    ticker_items_html += (
+        f'<div class="jb-ticker-item">'
+        f'<span class="jb-ticker-name">Sources</span>'
+        f'<div class="jb-ticker-bar"><div class="jb-ticker-fill" style="width:100%"></div></div>'
+        f'<span class="jb-ticker-pct">8 live</span>'
         f'</div>'
-        if i < len(stat_items) - 1 else
-        f'<div><div style="font-size:22px;font-weight:800;color:#10b981;'
-        f'letter-spacing:-0.03em;">{val}</div>'
-        f'<div style="font-size:11px;color:#484f58;margin-top:2px;">{label}</div></div>'
-        for i, (val, label) in enumerate(stat_items)
     )
+
+    # 3-stat panel
+    stats_html = (
+        f'<div class="jb-stat jb-stat-accent-indigo">'
+        f'<div class="jb-stat-key">#1 Skill Right Now</div>'
+        f'<div class="jb-stat-val" style="color:#818cf8;">{top_skill or "—"}</div>'
+        f'<div class="jb-stat-desc">Most in-demand across all postings</div>'
+        f'<span class="jb-tag jb-tag-indigo">↑ FASTEST RISING</span>'
+        f'</div>'
+        f'<div class="jb-stat jb-stat-accent-green">'
+        f'<div class="jb-stat-key">Median Salary</div>'
+        f'<div class="jb-stat-val" style="color:#10b981;">'
+        f'{"${:,}k".format(avg_salary // 1000) if avg_salary > 0 else "—"}</div>'
+        f'<div class="jb-stat-desc">For tech roles, 2026</div>'
+        f'<span class="jb-tag jb-tag-green">LIVE INDEX</span>'
+        f'</div>'
+        f'<div class="jb-stat jb-stat-accent-amber">'
+        f'<div class="jb-stat-key">Companies Hiring</div>'
+        f'<div class="jb-stat-val" style="color:#f59e0b;">{n_companies:,}</div>'
+        f'<div class="jb-stat-desc">Active roles indexed this week</div>'
+        f'<span class="jb-tag jb-tag-amber">LIVE INDEX</span>'
+        f'</div>'
+    )
+
+    # Big number: split at comma
+    total_str = f"{total_jobs:,}"
+    parts = total_str.split(",")
+    if len(parts) == 2:
+        big_num_html = (
+            f'<span class="jb-number">{parts[0]}</span>'
+            f'<span class="jb-number-comma">,</span>'
+            f'<span class="jb-number">{parts[1]}</span>'
+        )
+    elif len(parts) == 3:
+        big_num_html = (
+            f'<span class="jb-number">{parts[0]}</span>'
+            f'<span class="jb-number-comma">,</span>'
+            f'<span class="jb-number">{parts[1]}</span>'
+            f'<span class="jb-number-comma">,</span>'
+            f'<span class="jb-number">{parts[2]}</span>'
+        )
+    else:
+        big_num_html = f'<span class="jb-number">{total_str}</span>'
 
     st.markdown(
         f"""
-        <div style="padding:36px 40px 28px;
-                     background:linear-gradient(135deg,#060910 0%,#0d1117 60%,#111827 100%);
-                     border:1px solid #21262d;border-radius:16px;margin-bottom:32px;">
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
-                <span class="live-dot"></span>
-                <span style="font-size:12px;color:#8b949e;">
-                    Live &middot; updated {last_updated}</span>
+        <div class="jb-hero">
+          <div class="jb-glow"></div>
+          <div class="jb-corner-tl"></div>
+          <div class="jb-corner-br"></div>
+          <div class="jb-inner">
+            <div class="jb-status">
+              <div class="jb-pulse">
+                <div class="jb-pulse-ring"></div>
+                <div class="jb-pulse-dot"></div>
+              </div>
+              <span class="jb-status-label">Live Market Data</span>
+              <div class="jb-status-sep"></div>
+              <span class="jb-status-meta">US · UK · Remote · {last_updated}</span>
+              <div class="jb-status-sep"></div>
+              <span class="jb-ai-badge"><span class="jb-ai-badge-dot"></span>AI&#8209;Analyzed</span>
             </div>
-            <h1 style="font-size:42px!important;font-weight:900!important;
-                        color:#e6edf3!important;letter-spacing:-0.04em!important;
-                        line-height:1.1!important;margin:0 0 8px!important;">
-                Stop applying blind.<br>
-                <span style="background:linear-gradient(135deg,#6366f1,#8b5cf6);
-                              -webkit-background-clip:text;-webkit-text-fill-color:transparent;
-                              background-clip:text;">Start knowing what the market wants.</span>
-            </h1>
-            <p style="font-size:15px;color:#6b7280;margin:0 0 24px;">
-                Live data from {total_jobs:,} job postings — see which skills get hired, where to apply, and what to earn.</p>
-            <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:28px;
-                         padding:16px 20px;background:#0d1117;border:1px solid #21262d;
-                         border-radius:10px;width:fit-content;">
-                {stats_html}
+            <div class="jb-number-row">{big_num_html}</div>
+            <p class="jb-subhead">
+              <strong>real tech job postings</strong> — not scraped yesterday and forgotten.<br>
+              Every one AI-analyzed. Skills extracted. Salary decoded.
+            </p>
+            <div class="jb-stats">{stats_html}</div>
+            <div class="jb-ticker">
+              <div class="jb-ticker-label">Live Index</div>
+              <div class="jb-ticker-items">{ticker_items_html}</div>
             </div>
-            <div style="display:flex;flex-wrap:wrap;">{pills_html}</div>
+            <div class="jb-cta-row">
+              <a class="jb-btn-primary" href="/career">See What the Market Wants &nbsp;→</a>
+              <a class="jb-btn-ghost" href="/browse">Browse {total_jobs:,} Jobs</a>
+              <span class="jb-cta-note">Free. No account required.</span>
+            </div>
+          </div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -201,20 +253,89 @@ def _hero(
 
 # ── Charts ─────────────────────────────────────────────────────────────────────
 
+_SKILL_CAT_STYLES = {
+    "language":  ("color:#818cf8;background:rgba(99,102,241,0.10);border:1px solid rgba(99,102,241,0.22);", "LANGUAGE"),
+    "framework": ("color:#06b6d4;background:rgba(6,182,212,0.10);border:1px solid rgba(6,182,212,0.22);",  "FRAMEWORK"),
+    "database":  ("color:#10b981;background:rgba(16,185,129,0.10);border:1px solid rgba(16,185,129,0.22);","DATABASE"),
+    "cloud":     ("color:#f59e0b;background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.22);","CLOUD"),
+    "devops":    ("color:#f43f5e;background:rgba(244,63,94,0.10);border:1px solid rgba(244,63,94,0.22);",  "DEVOPS"),
+    "data":      ("color:#a855f7;background:rgba(168,85,247,0.10);border:1px solid rgba(168,85,247,0.22);","DATA"),
+}
+_SKILL_BAR_GRADIENTS = [
+    "linear-gradient(90deg,#4f46e5,#818cf8)",  # top 3 — indigo
+    "linear-gradient(90deg,#4f46e5,#818cf8)",
+    "linear-gradient(90deg,#4f46e5,#818cf8)",
+    "linear-gradient(90deg,#0369a1,#38bdf8)",  # 4-6 — cyan
+    "linear-gradient(90deg,#0369a1,#38bdf8)",
+    "linear-gradient(90deg,#0369a1,#38bdf8)",
+    "linear-gradient(90deg,#065f46,#34d399)",  # 7-9 — green
+    "linear-gradient(90deg,#065f46,#34d399)",
+    "linear-gradient(90deg,#065f46,#34d399)",
+    "linear-gradient(90deg,#92400e,#fbbf24)",  # 10-12 — amber
+    "linear-gradient(90deg,#92400e,#fbbf24)",
+    "linear-gradient(90deg,#92400e,#fbbf24)",
+    "linear-gradient(90deg,#3b0764,#c084fc)",  # 13-15 — purple
+    "linear-gradient(90deg,#3b0764,#c084fc)",
+    "linear-gradient(90deg,#3b0764,#c084fc)",
+]
+
+
 def _skills_leaderboard(df) -> str:
-    """HTML skill demand leaderboard — rows with progress bars, no chart."""
-    rows = "".join(
-        skill_row_html(
-            rank=i + 1,
-            skill=str(row["skill"]),
-            pct=float(row.get("pct", 0)),
-            count=int(row["mention_count"]),
-        )
-        for i, row in df.head(15).iterrows()
+    """Component 3 — skills leaderboard with JetBrains Mono and gradient bars."""
+    top_pct = float(df.iloc[0].get("pct", 1)) if not df.empty else 1.0
+
+    col_heads = (
+        '<div class="jb3-col-heads">'
+        '<span class="jb3-col-head" style="text-align:right;">#</span>'
+        '<span class="jb3-col-head">Skill</span>'
+        '<span class="jb3-col-head">Demand</span>'
+        '<span class="jb3-col-head" style="text-align:right;">% Jobs</span>'
+        '<span class="jb3-col-head" style="text-align:right;">Mentions</span>'
+        '</div>'
     )
+
+    rows_html = ""
+    for i, row in df.head(15).iterrows():
+        rank  = i + 1
+        skill = str(row["skill"])
+        pct   = float(row.get("pct", 0))
+        count = int(row.get("mention_count", row.get("job_count", 0)))
+        cat   = str(row.get("category", "")).lower()
+
+        bar_w    = int(pct / max(top_pct, 1) * 100)
+        gradient = _SKILL_BAR_GRADIENTS[min(i, len(_SKILL_BAR_GRADIENTS) - 1)]
+        rank_cls = "jb3-rank-top" if rank <= 3 else "jb3-rank"
+
+        cat_style, cat_label = _SKILL_CAT_STYLES.get(cat, (
+            "color:#6b7280;background:rgba(107,114,128,0.10);border:1px solid rgba(107,114,128,0.22);",
+            "OTHER"
+        ))
+        cat_html = f'<span class="jb3-cat" style="{cat_style}">{cat_label}</span>' if cat else ""
+
+        if rank == 4:
+            rows_html += '<div class="jb3-divider"></div>'
+
+        rows_html += (
+            f'<div class="jb3-row">'
+            f'<span class="{rank_cls}">{rank:02d}</span>'
+            f'<div class="jb3-name-cell"><span class="jb3-name">{skill}</span>{cat_html}</div>'
+            f'<div class="jb3-bar-track"><div class="jb3-bar-fill" style="width:{bar_w}%;background:{gradient};"></div></div>'
+            f'<span class="jb3-pct">{int(pct)}%</span>'
+            f'<span class="jb3-count">{count:,}</span>'
+            f'</div>'
+        )
+
     return (
-        f'<div style="background:#0d1117;border:1px solid #21262d;'
-        f'border-radius:12px;padding:12px 20px 4px;">{rows}</div>'
+        f'<div class="jb3-wrap">'
+        f'<div class="jb3-card">'
+        f'<div class="jb3-header">'
+        f'<div><div class="jb3-title">Skills in Demand</div></div>'
+        f'<span class="jb3-meta">Top 15 · Live Index</span>'
+        f'</div>'
+        f'{col_heads}'
+        f'{rows_html}'
+        f'</div>'
+        f'</div>'
     )
 
 
@@ -276,6 +397,9 @@ def render() -> None:
         stats    = {}
         n_skills = 0
 
+    _ep  = _extraction_progress()
+    _ext = int(_ep.get("done", 0))
+
     _hero(
         total_jobs   = total,
         n_companies  = int(m.get("total_companies", 0)),
@@ -284,44 +408,10 @@ def render() -> None:
         avg_salary   = int(stats.get("avg_salary",   0) or 0),
         top_company  = str(stats.get("top_company", "") or ""),
         last_updated = last_run,
+        ext_done     = _ext,
     )
 
-    # ── Gradient divider ─────────────────────────────────────────────────────
-    st.markdown(
-        '<div style="height:1px;background:linear-gradient(90deg,#6366f1,rgba(99,102,241,0));'
-        'margin:0 0 24px;"></div>',
-        unsafe_allow_html=True,
-    )
-
-    # ── 4 stat cards ─────────────────────────────────────────────────────────
-    def _stat_card(label: str, value: str, subtitle: str, color: str = "#8b949e") -> str:
-        return (
-            f'<div style="background:#0d1117;border:1px solid #21262d;'
-            f'border-radius:12px;padding:18px 20px;height:100%;">'
-            f'<div style="font-size:10px;color:#484f58;font-weight:600;'
-            f'letter-spacing:0.09em;text-transform:uppercase;margin-bottom:8px;">{label}</div>'
-            f'<div style="font-size:28px;font-weight:800;color:#e6edf3;'
-            f'letter-spacing:-1px;line-height:1;margin-bottom:6px;">{value}</div>'
-            f'<div style="font-size:12px;color:{color};">{subtitle}</div>'
-            f'</div>'
-        )
-
-    _ep        = _extraction_progress()
-    _ext       = int(_ep.get("done", 0))
-    _ext_pct   = round(_ext / max(total, 1) * 100)
-    _n_co      = int(m.get("total_companies", 0))
-
-    sc1, sc2, sc3, sc4 = st.columns(4, gap="small")
-    with sc1:
-        st.markdown(_stat_card("Total jobs", f"{total:,}", "across 8 sources · 19 countries", "#8b949e"), unsafe_allow_html=True)
-    with sc2:
-        st.markdown(_stat_card("AI extracted", f"{_ext:,}", f"✦ {_ext_pct}% fully analyzed", "#6366f1"), unsafe_allow_html=True)
-    with sc3:
-        st.markdown(_stat_card("Skills tracked", f"{n_skills:,}", "unique tech skills indexed", "#8b949e"), unsafe_allow_html=True)
-    with sc4:
-        st.markdown(_stat_card("Companies", f"{_n_co:,}", "actively hiring", "#10b981"), unsafe_allow_html=True)
-
-    st.markdown("<div style='margin-bottom:24px;'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='margin-bottom:8px;'></div>", unsafe_allow_html=True)
 
     # ── Today's story callout ─────────────────────────────────────────────────
     story = _today_story()

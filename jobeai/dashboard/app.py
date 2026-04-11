@@ -18,7 +18,7 @@ from jobeai.dashboard.pages import (
     salary, saved_jobs, search, skills, trends, weekly_report,
 )
 from jobeai.dashboard.theme import (
-    AMBER, BG, BORDER, BORDER_ACT, CARD, CYAN, DESIGN_CSS,
+    AMBER, BG, BORDER, BORDER_ACT, CARD, CYAN, DESIGN_CSS, COMPONENT_CSS,
     GREEN, INDIGO, PURPLE,
     TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 )
@@ -152,11 +152,14 @@ with st.sidebar:
 # ── Design system CSS (new classes) ──────────────────────────────────────────
 st.markdown(DESIGN_CSS, unsafe_allow_html=True)
 
+# ── Component CSS (new card/hero/skill components) ────────────────────────────
+st.markdown(COMPONENT_CSS, unsafe_allow_html=True)
+
 # ── Global CSS ────────────────────────────────────────────────────────────────
 st.markdown(f"""
 <style>
-  /* ── Google Inter font ── */
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+  /* ── Google Inter + Space Grotesk + JetBrains Mono fonts ── */
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
   /* ── Reset + Base ── */
   html, body, .stApp {{
