@@ -11,8 +11,6 @@ Layout:
   5. Personal salary calculator
 """
 
-from __future__ import annotations
-
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -20,16 +18,16 @@ import streamlit as st
 from jobeai.analytics import queries
 from jobeai.dashboard import theme
 from jobeai.dashboard.theme import (
-    AMBER, BORDER, CARD, CATEGORY_COLORS, CYAN, GREEN, INDIGO,
+    AMBER, BORDER, CARD, CYAN, GREEN, INDIGO,
     PALETTE, PURPLE, ROSE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-    section_header, add_benchmark_line, add_quadrant_labels,
+    section_header, add_benchmark_line, add_quadrant_labels, page_header,
 )
 CACHE_TTL = 300
 
 # Canonical seniority order (junior → principal)
 _SENIORITY_ORDER = ["intern", "junior", "mid", "senior", "lead", "staff", "principal", "director"]
 _SENIORITY_COLORS = {
-    "intern":    "#6b7280",
+    "intern":    "#78716C",
     "junior":    CYAN,
     "mid":       INDIGO,
     "senior":    GREEN,
@@ -140,14 +138,14 @@ def _seniority_chart(df: pd.DataFrame) -> go.Figure:
                 marker=dict(color=color, size=14, symbol="diamond"),
                 text=[f"${int(med_s) // 1000}k"],
                 textposition="middle right",
-                textfont=dict(color="#e6edf3", size=11),
+                textfont=dict(color="#1C1917", size=11),
                 showlegend=False,
                 hoverinfo="skip",
             ))
 
     # 2026 benchmark reference lines
-    add_benchmark_line(fig, 145_750, "DevOps 2026: $146k", "#f59e0b", "x")
-    add_benchmark_line(fig, 117_250, "Data Analyst 2026: $117k", "#06b6d4", "x")
+    add_benchmark_line(fig, 145_750, "DevOps 2026: $146k", "#B45309", "x")
+    add_benchmark_line(fig, 117_250, "Data Analyst 2026: $117k", "#0C7AB0", "x")
 
     fig.update_layout(
         barmode="overlay",
@@ -196,13 +194,13 @@ def _skills_scatter(df: pd.DataFrame) -> go.Figure:
     colors = []
     for jc, sal in zip(x_vals, y_vals):
         if jc >= x_mid and sal >= y_mid:
-            colors.append("#10b981")   # priority
+            colors.append("#1D6B48")   # priority
         elif jc < x_mid and sal >= y_mid:
-            colors.append("#f59e0b")   # high-pay niche
+            colors.append("#B45309")   # high-pay niche
         elif jc >= x_mid:
-            colors.append("#6366f1")   # common baseline
+            colors.append("#1E40AF")   # common baseline
         else:
-            colors.append("#484f58")   # low priority
+            colors.append("#A8A29E")   # low priority
 
     sizes = [max(10, min(int(jc / max(max(x_vals), 1) * 40), 32)) for jc in x_vals]
 
@@ -227,8 +225,8 @@ def _skills_scatter(df: pd.DataFrame) -> go.Figure:
     ))
 
     # Quadrant dividers
-    fig.add_hline(y=y_mid, line_dash="dot", line_color="#21262d", line_width=1)
-    fig.add_vline(x=x_mid, line_dash="dot", line_color="#21262d", line_width=1)
+    fig.add_hline(y=y_mid, line_dash="dot", line_color="#E7E3DC", line_width=1)
+    fig.add_vline(x=x_mid, line_dash="dot", line_color="#E7E3DC", line_width=1)
 
     # Quadrant labels via theme helper
     add_quadrant_labels(fig, x_mid, y_mid)
@@ -297,7 +295,12 @@ def _role_salary_chart(df: pd.DataFrame) -> go.Figure:
 # ── Main render ────────────────────────────────────────────────────────────────
 
 def render() -> None:
-    with st.spinner("Loading salary data…"):
+    page_header(
+        "Salary Intelligence",
+        "What the market actually pays — by role, skill, and seniority level",
+        "💰",
+    )
+    with st.spinner("💰 Calculating salary data…"):
         try:
             m   = _metrics()
         except Exception:
@@ -338,12 +341,12 @@ def render() -> None:
     # ── Component 4: Salary cards per seniority level ──────────────────────────
     # Build salary card HTML from real data
     _SEN_CARD_META = {
-        "junior":    ("#06b6d4", "linear-gradient(90deg,#0369a1,#06b6d4)", 25),
-        "mid":       ("#6366f1", "linear-gradient(90deg,#4f46e5,#818cf8)", 50),
-        "senior":    ("#10b981", "linear-gradient(90deg,#065f46,#10b981)", 75),
-        "lead":      ("#f59e0b", "linear-gradient(90deg,#92400e,#f59e0b)", 100),
-        "staff":     ("#f59e0b", "linear-gradient(90deg,#92400e,#f59e0b)", 100),
-        "principal": ("#a855f7", "linear-gradient(90deg,#3b0764,#a855f7)", 100),
+        "junior":    ("#0C7AB0", "linear-gradient(90deg,#0369a1,#0C7AB0)", 25),
+        "mid":       ("#1E40AF", "linear-gradient(90deg,#1D4ED8,#4F78D4)", 50),
+        "senior":    ("#1D6B48", "linear-gradient(90deg,#D1FAE5,#1D6B48)", 75),
+        "lead":      ("#B45309", "linear-gradient(90deg,#92400e,#B45309)", 100),
+        "staff":     ("#B45309", "linear-gradient(90deg,#92400e,#B45309)", 100),
+        "principal": ("#6D28D9", "linear-gradient(90deg,#3b0764,#6D28D9)", 100),
     }
 
     cards_html = ""
@@ -365,7 +368,7 @@ def render() -> None:
             rem_pct = int(float(row.get("remote_pct") or 0)) if "remote_pct" in row else 0
 
             color, stripe_grad, prog_w = _SEN_CARD_META.get(
-                lvl, ("#6b7280", "linear-gradient(90deg,#4b5563,#9ca3af)", 0)
+                lvl, ("#78716C", "linear-gradient(90deg,#57534E,#A8A29E)", 0)
             )
 
             sal_str   = f"${med // 1000}k" if med else "—"
@@ -385,8 +388,8 @@ def render() -> None:
             hot_badge = ""
             if lvl in ("mid", "senior"):
                 hot_badge = (
-                    f'<div class="jb4-hot" style="background:rgba(99,102,241,0.08);'
-                    f'border:1px solid rgba(99,102,241,0.2);color:{color};">↑ IN DEMAND</div>'
+                    f'<div class="jb4-hot" style="background:rgba(30,64,175,0.06);'
+                    f'border:1px solid rgba(30,64,175,0.18);color:{color};">↑ IN DEMAND</div>'
                 )
 
             cards_html += (
@@ -400,7 +403,7 @@ def render() -> None:
                 f'<div class="jb4-insight">{insight}</div>'
                 f'<div class="jb4-stats">'
                 f'<div><div class="jb4-stat-label">Roles</div>'
-                f'<div class="jb4-stat-val" style="color:#e6edf3;">{cnt:,}</div></div>'
+                f'<div class="jb4-stat-val" style="color:#1C1917;">{cnt:,}</div></div>'
                 f'<div><div class="jb4-stat-label">Remote</div>'
                 f'<div class="jb4-stat-val" style="color:{color};">'
                 f'{f"{rem_pct}%" if rem_pct else "—"}</div></div>'
@@ -423,17 +426,17 @@ def render() -> None:
         # Fallback: original hero when no seniority data
         st.markdown(
             f"""
-            <div style="padding:32px 36px 28px;background:linear-gradient(135deg,#0d1117 0%,#111827 100%);
-                         border:1px solid #21262d;border-radius:16px;margin-bottom:28px;">
-                <p style="font-size:12px;font-weight:600;color:#6366f1;text-transform:uppercase;
+            <div style="padding:32px 36px 28px;background:linear-gradient(135deg,#F0ECE4 0%,#FFFFFF 100%);
+                         border:1px solid #E7E3DC;border-radius:16px;margin-bottom:28px;">
+                <p style="font-size:12px;font-weight:600;color:#1E40AF;text-transform:uppercase;
                            letter-spacing:.08em;margin:0 0 10px;">Salary Intelligence</p>
                 <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:8px;">
-                    <span style="font-size:60px;font-weight:900;color:#e6edf3;
+                    <span style="font-size:60px;font-weight:900;color:#1C1917;
                                   letter-spacing:-3px;font-variant-numeric:tabular-nums;
                                   line-height:1;">{median_str}</span>
-                    <span style="font-size:18px;font-weight:500;color:#8b949e;">median salary</span>
+                    <span style="font-size:18px;font-weight:500;color:#78716C;">median salary</span>
                 </div>
-                <p style="font-size:14px;color:#6b7280;margin:0 0 24px;">
+                <p style="font-size:14px;color:#78716C;margin:0 0 24px;">
                     Based on {m.get('jobs_with_salary', 0):,} job postings with disclosed pay
                     &nbsp;·&nbsp; {coverage_pct}% coverage</p>
             </div>
@@ -456,8 +459,8 @@ def render() -> None:
         insight = _seniority_insight(sen_df)
         if insight:
             st.markdown(
-                f'<div style="background:rgba(99,102,241,0.07);'
-                f'border:1px solid rgba(99,102,241,0.25);border-radius:10px;'
+                f'<div style="background:rgba(30,64,175,0.06);'
+                f'border:1px solid rgba(30,64,175,0.25);border-radius:10px;'
                 f'padding:12px 18px;margin-bottom:16px;font-size:13px;color:{TEXT_SECONDARY};">'
                 f'💡 {insight}</div>',
                 unsafe_allow_html=True,
@@ -473,14 +476,14 @@ def render() -> None:
                 hi = int(float(senior_rows["median_sal"].max() or 0))
                 ratio = round(hi / max(lo, 1), 1)
                 st.markdown(
-                    f'<div style="background:rgba(99,102,241,0.07);'
-                    f'border:1px solid rgba(99,102,241,0.2);border-left:3px solid #6366f1;'
+                    f'<div style="background:rgba(30,64,175,0.06);'
+                    f'border:1px solid rgba(30,64,175,0.18);border-left:3px solid #1E40AF;'
                     f'border-radius:8px;padding:12px 18px;margin:12px 0 0;font-size:13px;'
-                    f'color:#8b949e;line-height:1.6;">'
-                    f'💡 Senior engineers earn <b style="color:#e6edf3;">{ratio}×</b> more '
+                    f'color:#78716C;line-height:1.6;">'
+                    f'💡 Senior engineers earn <b style="color:#1C1917;">{ratio}×</b> more '
                     f'than junior engineers in this dataset '
                     f'(${lo:,} → ${hi:,} median). '
-                    f'The IEEE 2026 benchmark puts the multiple at <b style="color:#e6edf3;">2.3×</b>.</div>',
+                    f'The IEEE 2026 benchmark puts the multiple at <b style="color:#1C1917;">2.3×</b>.</div>',
                     unsafe_allow_html=True,
                 )
 
@@ -517,28 +520,28 @@ def render() -> None:
                         arrow = "↑"
                         delta_html = (
                             f'<span style="font-size:11px;font-weight:700;color:{GREEN};'
-                            f'background:rgba(16,185,129,0.1);border-radius:20px;'
+                            f'background:rgba(29,107,72,0.08);border-radius:20px;'
                             f'padding:1px 8px;margin-left:8px;">'
                             f'{arrow} +${delta:,}</span>'
                         )
 
                 steps_html += (
                     f'<div style="display:flex;align-items:center;gap:12px;'
-                    f'padding:10px 0;border-bottom:1px solid #21262d;">'
+                    f'padding:10px 0;border-bottom:1px solid #E7E3DC;">'
                     f'<div style="width:72px;font-size:12px;font-weight:700;'
                     f'color:{color};text-transform:uppercase;letter-spacing:0.05em;'
                     f'flex-shrink:0;">{lvl}</div>'
-                    f'<div style="flex:1;height:6px;background:#21262d;border-radius:3px;">'
+                    f'<div style="flex:1;height:6px;background:#E7E3DC;border-radius:3px;">'
                     f'<div style="height:6px;width:{min(int(med / 3000), 100)}%;'
                     f'background:{color};border-radius:3px;opacity:0.8;"></div>'
                     f'</div>'
-                    f'<div style="font-size:14px;font-weight:700;color:#e6edf3;'
+                    f'<div style="font-size:14px;font-weight:700;color:#1C1917;'
                     f'min-width:72px;text-align:right;">{med_str}{delta_html}</div>'
                     f'</div>'
                 )
 
             st.markdown(
-                f'<div style="background:#0d1117;border:1px solid #21262d;'
+                f'<div style="background:#F0ECE4;border:1px solid #E7E3DC;'
                 f'border-radius:12px;padding:8px 20px;">{steps_html}</div>',
                 unsafe_allow_html=True,
             )
@@ -552,12 +555,12 @@ def render() -> None:
                 my_med = int(float(my_row.iloc[0].get("median_sal") or 0))
                 if my_med:
                     st.markdown(
-                        f'<div style="background:rgba(16,185,129,0.06);'
-                        f'border:1px solid rgba(16,185,129,0.2);border-radius:10px;'
-                        f'padding:12px 18px;margin-top:16px;font-size:13px;color:#8b949e;">'
-                        f'💡 As a <b style="color:#e6edf3;">{user_sen.title()} {user_role}</b>, '
+                        f'<div style="background:rgba(29,107,72,0.06);'
+                        f'border:1px solid rgba(29,107,72,0.18);border-radius:10px;'
+                        f'padding:12px 18px;margin-top:16px;font-size:13px;color:#78716C;">'
+                        f'💡 As a <b style="color:#1C1917;">{user_sen.title()} {user_role}</b>, '
                         f'the market median for your level is '
-                        f'<b style="color:#10b981;">${my_med:,}</b>.</div>',
+                        f'<b style="color:#1D6B48;">${my_med:,}</b>.</div>',
                         unsafe_allow_html=True,
                     )
     else:
@@ -760,4 +763,76 @@ def render() -> None:
     st.caption(
         "Estimates apply seniority multipliers to base salary data from job postings. "
         "Actual compensation varies by company, location, and negotiation."
+    )
+
+    st.divider()
+
+    # ── Section 6 — Global Salary Comparison ─────────────────────────────────
+    _render_global_comparison()
+
+
+def _render_global_comparison() -> None:
+    """Compare salaries for a role keyword across countries."""
+    from jobeai.analytics.queries import get_salary_by_country_and_role
+
+    st.markdown(
+        '<div style="font-family:\'Playfair Display\',Georgia,serif;'
+        'font-size:20px;font-weight:700;color:#1C1917;margin:8px 0 4px;">'
+        'Global Salary Comparison</div>'
+        '<div style="font-size:12px;color:#78716C;margin-bottom:16px;">'
+        'How does the same role pay across different countries?</div>',
+        unsafe_allow_html=True,
+    )
+
+    role = st.text_input(
+        "Compare salaries for:",
+        value="software engineer",
+        placeholder="python, devops, data engineer...",
+        label_visibility="collapsed",
+        key="global_sal_role",
+    )
+
+    data = get_salary_by_country_and_role(role)
+    if not data:
+        st.info(f"No cross-country salary data for '{role}'. Try a broader term.")
+        return
+
+    max_median = max(d["median"] for d in data)
+
+    rows_html = ""
+    for d in data[:12]:
+        bar_w = round(d["median"] / max(max_median, 1) * 100)
+        color = (
+            "#1D6B48" if d["median"] == max_median else
+            "#1E40AF" if bar_w > 70 else
+            "#B45309" if bar_w > 40 else
+            "#A8A29E"
+        )
+        rows_html += (
+            f'<div style="display:grid;grid-template-columns:180px 1fr 90px;'
+            f'align-items:center;gap:12px;padding:10px 0;'
+            f'border-bottom:1px solid #F0ECE4;">'
+            f'<div style="font-size:13px;font-weight:600;color:#1C1917;">'
+            f'{d["name"]}</div>'
+            f'<div style="display:flex;flex-direction:column;gap:4px;">'
+            f'<div style="height:8px;background:#F0ECE4;border-radius:4px;overflow:hidden;">'
+            f'<div style="width:{bar_w}%;height:100%;background:{color};'
+            f'border-radius:4px;"></div></div>'
+            f'<div style="font-size:10px;color:#A8A29E;font-family:\'DM Mono\',monospace;">'
+            f'${d["min_k"]}k \u2014 ${d["max_k"]}k range \u00b7 {d["jobs"]} jobs</div>'
+            f'</div>'
+            f'<div style="font-family:\'DM Mono\',monospace;font-size:16px;'
+            f'font-weight:700;color:{color};text-align:right;">'
+            f'${d["median_k"]}k</div></div>'
+        )
+
+    st.markdown(
+        f'<div style="background:#FFFFFF;border:1px solid #E7E3DC;'
+        f'border-radius:10px;padding:14px 20px;">{rows_html}</div>',
+        unsafe_allow_html=True,
+    )
+
+    st.caption(
+        f"Median salaries based on job postings with disclosed compensation. "
+        f"Currency conversion not applied \u2014 figures reflect local currency equivalents."
     )

@@ -96,24 +96,18 @@ class BatchExtractionService:
         jobs = self._load_pending(limit)
         if not jobs:
             logger.info("No pending jobs — nothing to batch extract")
-            print("  No pending jobs found.")
+            logger.info("No pending jobs found.")
             return {"submitted": 0, "saved": 0, "failed": 0, "batch_id": None}
 
         tokens_in  = len(jobs) * 500
         tokens_out = len(jobs) * 150
         est_cost   = tokens_in * 0.0000004 + tokens_out * 0.000002
-        print(f"  Jobs to extract : {len(jobs):,}")
-        print(f"  Model           : {BATCH_MODEL}")
-        print(f"  Estimated cost  : ${est_cost:.4f} (Haiku batch pricing)")
-        print()
+        logger.info("Jobs to extract: %d  Model: %s  Est cost: $%.4f", len(jobs), BATCH_MODEL, est_cost)
 
         batch_id = self._submit(jobs)
         self._save_batch_id(batch_id)
 
-        print(f"  Batch ID        : {batch_id}")
-        print(f"  Saved to        : {BATCH_ID_FILE}")
-        print(f"  Polling every {poll_interval}s  (Ctrl+C to stop and resume later)")
-        print()
+        logger.info("Batch ID: %s  Saved to: %s  Polling every %ds", batch_id, BATCH_ID_FILE, poll_interval)
 
         self._poll(batch_id, poll_interval)
         saved, failed = self._save_results(batch_id)
@@ -134,12 +128,10 @@ class BatchExtractionService:
             batch_id = BATCH_ID_FILE.read_text().strip()
 
         batch = self._client.messages.batches.retrieve(batch_id)
-        print(f"  Batch           : {batch_id}")
-        print(f"  Status          : {batch.processing_status}")
-        print(f"  Counts          : {batch.request_counts}")
+        logger.info("Batch: %s  Status: %s  Counts: %s", batch_id, batch.processing_status, batch.request_counts)
 
         if batch.processing_status != "ended":
-            print(f"  Still processing — polling every {poll_interval}s ...")
+            logger.info("Still processing — polling every %ds ...", poll_interval)
             self._poll(batch_id, poll_interval)
 
         saved, failed = self._save_results(batch_id)
@@ -185,7 +177,7 @@ class BatchExtractionService:
             for job in jobs
         ]
 
-        print(f"  Submitting {len(requests):,} requests to Anthropic Batches API...")
+        logger.info("Submitting %d requests to Anthropic Batches API...", len(requests))
         batch = self._client.messages.batches.create(requests=requests)
         logger.info("Batch submitted: %s  status=%s", batch.id, batch.processing_status)
         return batch.id
@@ -198,22 +190,20 @@ class BatchExtractionService:
             total  = counts.processing + counts.succeeded + counts.errored + counts.canceled + counts.expired
             done   = counts.succeeded + counts.errored
 
-            print(
-                f"  [{batch.processing_status}]  "
-                f"done={done}/{total}  "
-                f"ok={counts.succeeded}  "
-                f"err={counts.errored}"
+            logger.info(
+                "[%s] done=%d/%d ok=%d err=%d",
+                batch.processing_status, done, total, counts.succeeded, counts.errored,
             )
 
             if batch.processing_status == "ended":
-                print("  Batch complete.")
+                logger.info("Batch complete.")
                 return
 
             time.sleep(interval)
 
     def _save_results(self, batch_id: str) -> tuple[int, int]:
         """Stream batch results and write to DB; return (saved, failed)."""
-        print(f"\n  Saving results for {batch_id}...")
+        logger.info("Saving results for %s...", batch_id)
         saved = failed = 0
 
         with get_session() as s:
@@ -246,9 +236,9 @@ class BatchExtractionService:
 
                 if (saved + failed) % 200 == 0 and (saved + failed) > 0:
                     s.flush()
-                    print(f"    saved={saved}  failed={failed}")
+                    logger.info("Progress: saved=%d  failed=%d", saved, failed)
 
-        print(f"  Done — saved={saved}  failed={failed}")
+        logger.info("Done — saved=%d  failed=%d", saved, failed)
         logger.info("Batch results saved: saved=%d  failed=%d", saved, failed)
         return saved, failed
 

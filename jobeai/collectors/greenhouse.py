@@ -36,6 +36,9 @@ COMPANIES: list[str] = [
     "vercel", "supabase", "discord", "shopify", "hubspot",
     "datadog", "cloudflare", "mongodb", "elastic", "hashicorp",
     "twilio", "sendgrid", "segment", "mixpanel", "amplitude",
+    "grafana-labs", "retool", "railway", "planetscale", "cockroachlabs",
+    "snyk", "gitlabcom", "sourcegraph", "sentry", "launchdarkly",
+    "pagerduty", "postman", "mux", "fly", "neon",
 ]
 
 
@@ -62,18 +65,52 @@ def _strip_html(text: str) -> str:
 def _company_display_name(slug: str) -> str:
     """Turn 'hashicorp' → 'HashiCorp', 'sendgrid' → 'SendGrid', etc."""
     overrides: dict[str, str] = {
-        "hashicorp": "HashiCorp",
-        "sendgrid":  "SendGrid",
-        "mongodb":   "MongoDB",
-        "hubspot":   "HubSpot",
-        "datadog":   "Datadog",
-        "cloudflare": "Cloudflare",
-        "mixpanel":  "Mixpanel",
-        "amplitude": "Amplitude",
-        "supabase":  "Supabase",
-        "airbnb":    "Airbnb",
+        "hashicorp":     "HashiCorp",
+        "sendgrid":      "SendGrid",
+        "mongodb":       "MongoDB",
+        "hubspot":       "HubSpot",
+        "datadog":       "Datadog",
+        "cloudflare":    "Cloudflare",
+        "mixpanel":      "Mixpanel",
+        "amplitude":     "Amplitude",
+        "supabase":      "Supabase",
+        "airbnb":        "Airbnb",
+        "grafana-labs":  "Grafana Labs",
+        "planetscale":   "PlanetScale",
+        "cockroachlabs": "CockroachDB",
+        "gitlabcom":     "GitLab",
+        "sourcegraph":   "Sourcegraph",
+        "launchdarkly":  "LaunchDarkly",
+        "pagerduty":     "PagerDuty",
+        "postman":       "Postman",
     }
     return overrides.get(slug, slug.title())
+
+
+_COUNTRY_HINTS = {
+    "uk": "GB", "london": "GB", "manchester": "GB", "edinburgh": "GB",
+    "united kingdom": "GB", "england": "GB",
+    "berlin": "DE", "germany": "DE", "munich": "DE", "hamburg": "DE",
+    "paris": "FR", "france": "FR", "lyon": "FR",
+    "amsterdam": "NL", "netherlands": "NL",
+    "toronto": "CA", "canada": "CA", "vancouver": "CA", "montreal": "CA",
+    "sydney": "AU", "australia": "AU", "melbourne": "AU",
+    "singapore": "SG",
+    "india": "IN", "bangalore": "IN", "mumbai": "IN", "hyderabad": "IN",
+    "dublin": "IE", "ireland": "IE",
+    "remote": "REMOTE", "worldwide": "REMOTE", "anywhere": "REMOTE",
+}
+
+
+def _extract_country(location: str) -> str:
+    """Infer ISO country code from Greenhouse location string."""
+    if not location:
+        return "US"
+    loc = location.lower()
+    for hint, code in _COUNTRY_HINTS.items():
+        if hint in loc:
+            return code
+    return "US"
 
 
 def _infer_role_category(title: str) -> Optional[str]:
@@ -182,7 +219,7 @@ class GreenhouseCollector(BaseCollector):
             source        = "greenhouse",
             source_url    = source_url,
             company       = company_name,
-            country       = "US",
+            country       = _extract_country(location),
             location      = location,
             description   = _strip_html(item.get("content") or ""),
             salary_min    = None,

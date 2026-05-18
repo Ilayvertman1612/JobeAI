@@ -20,7 +20,6 @@ date / epoch → posted_date  (unix timestamp)
 """
 
 import logging
-import time
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from typing import Optional
@@ -130,12 +129,21 @@ class RemoteOKCollector(BaseCollector):
         tags = [t for t in (item.get("tags") or []) if isinstance(t, str) and t.strip()]
         location = (item.get("location") or "Worldwide").strip() or "Worldwide"
 
+        # Derive country from location (RemoteOK is a global remote board)
+        _loc_lower = location.lower()
+        if "worldwide" in _loc_lower or not location or location == "Worldwide":
+            _rok_country = "REMOTE"
+        elif len(location) == 2 and location.isalpha():
+            _rok_country = location.upper()
+        else:
+            _rok_country = "REMOTE"
+
         return RawJob(
             title       = title,
             source      = "remoteok",
             source_url  = source_url,
             company     = (item.get("company") or "Unknown").strip() or "Unknown",
-            country     = "US",
+            country     = _rok_country,
             location    = location,
             description = _strip_html(item.get("description") or ""),
             salary_min  = salary_min,

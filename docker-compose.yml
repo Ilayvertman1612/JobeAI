@@ -1,0 +1,19 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: jobeai_db
+    environment:
+      POSTGRES_DB: jobeai
+      POSTGRES_USER: jobeai_user
+      POSTGRES_PASSWORD: jobeai_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - jobeai_pgdata:/var/lib/postgresql/data
+
+volumes:
+  jobeai_pgdata:
+
+  

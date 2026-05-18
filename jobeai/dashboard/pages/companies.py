@@ -11,7 +11,6 @@ import pandas as pd
 import streamlit as st
 
 from jobeai.analytics import queries
-from jobeai.dashboard import theme
 from jobeai.dashboard.theme import (
     BORDER, CARD, GREEN, INDIGO, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
     company_card_html, leaderboard_html, page_header, section_header,
@@ -38,23 +37,26 @@ def _metrics():
 
 def render() -> None:
     try:
-        _render_inner()
-    except Exception as exc:
-        st.error("Company Intelligence failed to load.")
-        with st.expander("Technical details"):
-            st.code(str(exc))
-        if st.button("\U0001f504 Retry"):
-            st.cache_data.clear()
-            st.rerun()
+        _render_content()
+    except Exception as e:
+        st.error(f"Company Intel failed: {e}")
+        import traceback
+
+        st.code(traceback.format_exc())
 
 
-def _render_inner() -> None:
-    page_header("Where to Apply", "Who is hiring the most — ranked by job count, salary, and remote-friendliness", "🏢")
+def _render_content() -> None:
+    m  = _metrics()
+    total_cos = int(m.get("total_companies", 0))
+    subtitle  = (
+        f"{total_cos:,} companies profiled — who's hiring and what they want"
+        if total_cos else "Companies ranked by hiring activity"
+    )
+    page_header("Where to Apply", subtitle, "🏢")
 
     with st.spinner("Loading company data…"):
         try:
             df = _companies()
-            m  = _metrics()
         except Exception:
             st.error("Could not load company data. Is PostgreSQL running?")
             return

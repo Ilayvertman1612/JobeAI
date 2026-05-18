@@ -103,7 +103,6 @@ class ExtractionService:
             return stats
 
         logger.info("Found %d jobs pending AI extraction (concurrency=%d)", total, CONCURRENCY)
-        print(f"\n  Extracting {total:,} jobs with {CONCURRENCY} parallel workers...\n")
 
         start_time = time.monotonic()
 
@@ -124,11 +123,9 @@ class ExtractionService:
             remaining_sec = (total - done) / max(rate, 0.001)
             cost    = done * 0.00002
 
-            print(
-                f"  Job {done:>{len(str(total))}}/{total} | "
-                f"{rate:.1f} jobs/sec | "
-                f"~{remaining_sec / 60:.0f} min left | "
-                f"~${cost:.4f} spent"
+            logger.info(
+                "Job %d/%d | %.1f jobs/sec | ~%.0f min left | ~$%.4f spent",
+                done, total, rate, remaining_sec / 60, cost,
             )
 
         return stats

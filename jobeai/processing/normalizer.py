@@ -9,22 +9,22 @@ import re
 
 # Maps regex pattern → canonical seniority label
 SENIORITY_PATTERNS: list[tuple[str, str]] = [
-    (r"\b(staff|principal)\b",                    "staff"),
-    (r"\b(director|vp|vice president|head of)\b", "director"),
-    (r"\b(lead|tech lead|team lead)\b",            "lead"),
-    (r"\b(senior|sr\.?)\b",                       "senior"),
-    (r"\b(junior|jr\.?|entry.?level|graduate)\b", "junior"),
-    (r"\b(mid|middle|intermediate)\b",            "mid"),
+    (r"\b(staff|principal)\b",                    "Staff"),
+    (r"\b(director|vp|vice president|head of)\b", "Director"),
+    (r"\b(lead|tech lead|team lead)\b",            "Lead"),
+    (r"\b(senior|sr\.?)\b",                       "Senior"),
+    (r"\b(junior|jr\.?|entry.?level|graduate)\b", "Junior"),
+    (r"\b(mid|middle|intermediate)\b",            "Mid"),
 ]
 
 # Maps regex pattern → canonical remote label
 # Order matters — most specific patterns first
 REMOTE_PATTERNS: list[tuple[str, str]] = [
-    (r"\b(fully remote|100%\s*remote|remote only|remote.first|remote-first)\b", "remote"),
-    (r"\bhybrid\b",                                                              "hybrid"),
-    (r"\b(on.?site|in.?office|in.?person)\b",                                   "onsite"),
+    (r"\b(fully remote|100%\s*remote|remote only|remote.first|remote-first)\b", "Remote"),
+    (r"\bhybrid\b",                                                              "Hybrid"),
+    (r"\b(on.?site|in.?office|in.?person)\b",                                   "Onsite"),
     # Broad remote catch-all — kept last so "hybrid remote" matches hybrid above
-    (r"\b(remote|work from home|wfh|telecommut(e|ing)|distributed team)\b",     "remote"),
+    (r"\b(remote|work from home|wfh|telecommut(e|ing)|distributed team)\b",     "Remote"),
 ]
 
 _SENIORITY_RE = [(re.compile(p, re.IGNORECASE), label) for p, label in SENIORITY_PATTERNS]

@@ -19,7 +19,6 @@ knows exactly why a job ranked where it did.
 
 import json
 import logging
-from collections import Counter
 from typing import Optional
 
 import pandas as pd
@@ -294,26 +293,3 @@ def match_jobs(
 
     results.sort(key=lambda x: x["score"], reverse=True)
     return results[:top_n]
-
-
-def compute_unlock_gains(
-    user_skill_set: set[str],
-    jobs_df: pd.DataFrame,
-    top_n: int = 5,
-) -> list[tuple[str, int]]:
-    """
-    For each skill the user is missing, count how many more jobs they'd qualify for.
-
-    Returns sorted list of (skill_name, additional_jobs) — highest unlock first.
-    Answers: "Learn X → qualify for Y more jobs."
-    """
-    user_lower = {s.lower() for s in user_skill_set}
-    gap_counter: Counter = Counter()
-
-    for _, row in jobs_df.iterrows():
-        job_skills: list[str] = row.get("skills_list") or []
-        for skill in job_skills:
-            if skill.lower() not in user_lower:
-                gap_counter[skill] += 1
-
-    return gap_counter.most_common(top_n)

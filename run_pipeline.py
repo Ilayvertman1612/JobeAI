@@ -20,13 +20,17 @@ Usage
 
 Sources
 -------
-    adzuna        — Adzuna API (US + GB default)    — requires ADZUNA_APP_ID + ADZUNA_APP_KEY
-    adzuna_global — Adzuna API (all 19 countries)   — requires ADZUNA_APP_ID + ADZUNA_APP_KEY
-    jobicy        — Jobicy remote jobs worldwide     — no key required
-    remotive      — Remotive public API              — no key required
-    themuse       — The Muse public API              — no key required (THEMUSE_API_KEY optional)
-    reed          — Reed.co.uk API (GB)              — requires REED_API_KEY
-    arbeitnow     — Arbeitnow public API             — no key required
+    adzuna          — Adzuna API (US + GB default)    — requires ADZUNA_APP_ID + ADZUNA_APP_KEY
+    adzuna_global   — Adzuna API (all 19 countries)   — requires ADZUNA_APP_ID + ADZUNA_APP_KEY
+    jobicy          — Jobicy remote jobs worldwide    — no key required
+    remotive        — Remotive public API             — no key required
+    themuse         — The Muse public API             — no key required (THEMUSE_API_KEY optional)
+    reed            — Reed.co.uk API (GB)             — requires REED_API_KEY
+    arbeitnow       — Arbeitnow public API            — no key required
+    weworkremotely  — We Work Remotely RSS feeds      — no key required
+    hn_hiring       — Hacker News Who is Hiring?      — no key required
+    wellfound       — Wellfound/AngelList startups    — no key required
+    lever           — Lever job boards (20 companies) — no key required
 """
 
 import argparse
@@ -51,15 +55,19 @@ logging.basicConfig(
 )
 logger = logging.getLogger("run_pipeline")
 
-from jobeai.collectors.adzuna     import AdzunaCollector, AdzunaGlobalCollector
-from jobeai.collectors.remotive   import RemotiveCollector, DEFAULT_CATEGORIES
-from jobeai.collectors.themuse    import TheMuseCollector
-from jobeai.collectors.reed       import ReedCollector
-from jobeai.collectors.arbeitnow  import ArbeitnowCollector
-from jobeai.collectors.remoteok   import RemoteOKCollector
-from jobeai.collectors.himalayas  import HimalayasCollector
-from jobeai.collectors.greenhouse import GreenhouseCollector
-from jobeai.collectors.jobicy     import JobicyCollector
+from jobeai.collectors.adzuna           import AdzunaCollector, AdzunaGlobalCollector
+from jobeai.collectors.remotive         import RemotiveCollector, DEFAULT_CATEGORIES
+from jobeai.collectors.themuse          import TheMuseCollector
+from jobeai.collectors.reed             import ReedCollector
+from jobeai.collectors.arbeitnow        import ArbeitnowCollector
+from jobeai.collectors.remoteok         import RemoteOKCollector
+from jobeai.collectors.himalayas        import HimalayasCollector
+from jobeai.collectors.greenhouse       import GreenhouseCollector
+from jobeai.collectors.jobicy           import JobicyCollector
+from jobeai.collectors.weworkremotely   import WeWorkRemotelyCollector
+from jobeai.collectors.hn_hiring        import HNHiringCollector
+from jobeai.collectors.wellfound        import WellfoundCollector
+from jobeai.collectors.lever            import LeverCollector
 from jobeai.services.ingestion_service  import IngestionService
 from jobeai.services.extraction_service import ExtractionService
 
@@ -70,9 +78,7 @@ def _bar(char: str = "-", width: int = 50) -> str:
 
 
 def _section(title: str) -> None:
-    print(f"\n{_bar()}")
-    print(f"  {title}")
-    print(_bar())
+    logger.info("\n%s\n  %s\n%s", _bar(), title, _bar())
 
 
 def _update_skill_mention_counts() -> dict:
@@ -142,16 +148,20 @@ def _make_remotive_multi() -> RemotiveCollector:
 
 
 COLLECTORS = {
-    "adzuna":        lambda: AdzunaCollector(),
-    "adzuna_global": lambda: AdzunaGlobalCollector(),
-    "jobicy":        lambda: JobicyCollector(),
-    "remotive":      _make_remotive_multi,
-    "themuse":       _make_themuse,
-    "reed":          _make_reed,
-    "arbeitnow":     _make_arbeitnow,
-    "remoteok":      lambda: RemoteOKCollector(),
-    "himalayas":     lambda: HimalayasCollector(),
-    "greenhouse":    lambda: GreenhouseCollector(),
+    "adzuna":           lambda: AdzunaCollector(),
+    "adzuna_global":    lambda: AdzunaGlobalCollector(),
+    "jobicy":           lambda: JobicyCollector(),
+    "remotive":         _make_remotive_multi,
+    "themuse":          _make_themuse,
+    "reed":             _make_reed,
+    "arbeitnow":        _make_arbeitnow,
+    "remoteok":         lambda: RemoteOKCollector(),
+    "himalayas":        lambda: HimalayasCollector(),
+    "greenhouse":       lambda: GreenhouseCollector(),
+    "weworkremotely":   lambda: WeWorkRemotelyCollector(),
+    "hn_hiring":        lambda: HNHiringCollector(),
+    "wellfound":        lambda: WellfoundCollector(),
+    "lever":            lambda: LeverCollector(),
 }
 
 
@@ -163,7 +173,7 @@ def step_ingest(sources: list[str]) -> tuple[dict, list[dict]]:
         _section(f"Step 1 / Ingestion - {name.upper()}")
         collector = COLLECTORS[name]()
         if collector is None:
-            print(f"  skipped — collector unavailable (missing API key?)")
+            logger.warning("skipped — collector unavailable (missing API key?)")
             per_source.append({"source": name, "collected": 0, "saved": 0,
                                "skipped": 0, "errors": 0, "status": "skipped"})
             continue
@@ -171,7 +181,7 @@ def step_ingest(sources: list[str]) -> tuple[dict, list[dict]]:
         stats   = service.run()
 
         for key, val in stats.items():
-            print(f"  {key:<12}: {val:,}")
+            logger.info("  %s: %s", key, f"{val:,}")
             total[key] = total.get(key, 0) + val
 
         per_source.append({"source": name, **stats, "status": "ok"})
@@ -184,7 +194,7 @@ def step_extract() -> dict:
     service = ExtractionService()
     stats   = service.run()
     for key, val in stats.items():
-        print(f"  {key:<18}: {val:,}")
+        logger.info("  %s: %s", key, f"{val:,}")
     return stats
 
 
@@ -193,18 +203,18 @@ def step_batch_extract(limit: int = 5000) -> dict:
     from jobeai.services.batch_extraction_service import BatchExtractionService
     service = BatchExtractionService()
     stats   = service.run(limit=limit)
-    print(f"  submitted        : {stats['submitted']:,}")
-    print(f"  saved            : {stats['saved']:,}")
-    print(f"  failed           : {stats['failed']:,}")
+    logger.info("  submitted: %s", f"{stats['submitted']:,}")
+    logger.info("  saved: %s", f"{stats['saved']:,}")
+    logger.info("  failed: %s", f"{stats['failed']:,}")
     if stats.get("batch_id"):
-        print(f"  batch_id         : {stats['batch_id']}")
+        logger.info("  batch_id: %s", stats['batch_id'])
     return stats
 
 
 def step_skill_counts() -> dict:
     _section("Step 3 / Skill mention counts")
     result = _update_skill_mention_counts()
-    print(f"  skills updated  : {result['updated_skills']:,}")
+    logger.info("  skills updated: %s", f"{result['updated_skills']:,}")
     return result
 
 
@@ -219,39 +229,44 @@ def print_summary(
     # Per-source breakdown table
     if per_source:
         W = 45
-        print(f"\n{'=' * W}")
-        print(f"  {'Source':<13} {'Fetched':>7} {'Saved':>7} {'Skipped':>7}")
-        print(f"{'=' * W}")
+        lines = [
+            f"\n{'=' * W}",
+            f"  {'Source':<13} {'Fetched':>7} {'Saved':>7} {'Skipped':>7}",
+            f"{'=' * W}",
+        ]
         for row in per_source:
             src = row["source"]
-            print(
+            lines.append(
                 f"  {src:<13} {row.get('collected', 0):>7,}"
                 f" {row.get('saved', 0):>7,} {row.get('skipped', 0):>7,}"
             )
-        print(f"  {'-' * (W - 2)}")
-        print(
+        lines.append(f"  {'-' * (W - 2)}")
+        lines.append(
             f"  {'TOTAL':<13} {ingest['collected']:>7,}"
             f" {ingest['saved']:>7,} {ingest['skipped']:>7,}"
         )
-        print(f"{'=' * W}")
+        lines.append(f"{'=' * W}")
+        logger.info("\n".join(lines))
 
-    print(f"\n{'=' * 50}")
-    print("  PIPELINE COMPLETE")
-    print(f"{'=' * 50}")
-    print(f"  Jobs fetched    : {ingest['collected']:,}")
-    print(f"  Jobs saved (new): {ingest['saved']:,}")
-    print(f"  Duplicates skip : {ingest['skipped']:,}")
-    print(f"  Ingest errors   : {ingest['errors']:,}")
+    summary = [
+        f"\n{'=' * 50}",
+        "  PIPELINE COMPLETE",
+        f"{'=' * 50}",
+        f"  Jobs fetched    : {ingest['collected']:,}",
+        f"  Jobs saved (new): {ingest['saved']:,}",
+        f"  Duplicates skip : {ingest['skipped']:,}",
+        f"  Ingest errors   : {ingest['errors']:,}",
+    ]
 
     if extract:
-        print(f"  AI processed    : {extract['processed']:,}")
-        print(f"  AI failed       : {extract['failed']:,}")
-        print(f"  Pending before  : {extract['total_pending']:,}")
+        summary.append(f"  AI processed    : {extract['processed']:,}")
+        summary.append(f"  AI failed       : {extract['failed']:,}")
+        summary.append(f"  Pending before  : {extract['total_pending']:,}")
 
     if top_skills:
-        print(f"\n  Top {len(top_skills)} skills by demand:")
+        summary.append(f"\n  Top {len(top_skills)} skills by demand:")
         for rank, (name, count) in enumerate(top_skills, 1):
-            print(f"    {rank}. {name:<22} {count:,} jobs")
+            summary.append(f"    {rank}. {name:<22} {count:,} jobs")
 
     # Final DB total
     try:
@@ -259,11 +274,11 @@ def print_summary(
         from jobeai.db.session import get_engine
         with get_engine().connect() as conn:
             total_db = conn.execute(text("SELECT COUNT(*) FROM jobs")).scalar()
-        print(f"\n  Total jobs in DB: {total_db:,}")
+        summary.append(f"\n  Total jobs in DB: {total_db:,}")
     except Exception:
         pass
 
-    print()
+    logger.info("\n".join(summary))
 
 
 # ── Entry point ────────────────────────────────────────────────────────────────

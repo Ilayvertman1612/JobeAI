@@ -1,12 +1,24 @@
 """
-All analytics queries — single source of truth for every data read.
+JobeAI Analytics — All database queries.
+Every function is cached with @cached(ttl=300).
+Every salary query filters: salary_max < SALARY_MAX_CEILING.
 """
 
+import logging
 import time
+
 import pandas as pd
 from sqlalchemy import text
 
+from jobeai.config.settings import get_settings
 from jobeai.db.session import get_engine, get_session
+
+_SQ = get_settings()
+SALARY_MIN_FLOOR = int(_SQ.salary_min_floor)
+SALARY_MAX_CEILING = int(_SQ.salary_max_ceiling)
+CACHE_TTL_DEFAULT = int(_SQ.cache_ttl_seconds)
+
+logger = logging.getLogger(__name__)
 
 # ── In-process query cache (TTL-based, works outside Streamlit context) ────────
 _cache: dict = {}
@@ -41,9 +53,9 @@ def _conn():
 
 # ─── Overview ────────────────────────────────────────────────────────────────
 
-@cached(ttl=60)
+@cached(ttl=300)
 def overview_metrics() -> dict:
-    sql = text("""
+    sql = text(f"""
         SELECT
             COUNT(j.id)                                          AS total_jobs,
             COUNT(DISTINCT c.id)                                 AS total_companies,
@@ -53,13 +65,34 @@ def overview_metrics() -> dict:
                 WHERE (j.salary_min IS NOT NULL AND j.salary_min > 0)
                    OR (j.salary_max IS NOT NULL AND j.salary_max > 0)
             )                                                    AS jobs_with_salary,
-            COUNT(j.id) FILTER (WHERE j.remote_type = 'remote') AS remote_jobs
+            COUNT(j.id) FILTER (WHERE j.remote_type = 'remote') AS remote_jobs,
+            COUNT(j.id) FILTER (
+                WHERE j.extraction_status = 'done'
+            )                                                    AS extracted,
+            PERCENTILE_CONT(0.5) WITHIN GROUP (
+                ORDER BY (j.salary_min + j.salary_max) / 2.0
+            ) FILTER (
+                WHERE j.salary_min > {SALARY_MIN_FLOOR}
+                  AND j.salary_max < {SALARY_MAX_CEILING}
+                  AND j.salary_min < j.salary_max
+            )                                                    AS avg_salary,
+            COUNT(DISTINCT UPPER(TRIM(c.country))) FILTER (
+                WHERE c.country IS NOT NULL
+                  AND LENGTH(TRIM(c.country)) = 2
+                  AND TRIM(c.country) ~ '^[A-Za-z]{2}$'
+            )                                                    AS n_countries
         FROM jobs j
         JOIN companies c ON j.company_id = c.id
     """)
     with _conn() as conn:
         row = conn.execute(sql).mappings().one()
-    return dict(row)
+    d = dict(row)
+    total     = int(d.get("total_jobs") or 0)
+    extracted = int(d.get("extracted")  or 0)
+    avg_sal   = float(d.get("avg_salary") or 0)
+    d["ai_pct"]       = round(extracted / max(total, 1) * 100)
+    d["avg_salary_k"] = int(avg_sal) // 1000
+    return d
 
 
 @cached(ttl=300)
@@ -82,7 +115,7 @@ def jobs_over_time(days: int = 30) -> pd.DataFrame:
         return pd.DataFrame(columns=["day", "new_jobs"])
 
 
-@cached(ttl=60)
+@cached(ttl=300)
 def last_collection_time() -> str:
     try:
         sql = text("SELECT MAX(collected_at) AS last_run FROM jobs")
@@ -122,20 +155,6 @@ def top_companies(limit: int = 10) -> pd.DataFrame:
         return pd.read_sql(sql, conn, params={"limit": limit})
 
 
-@cached(ttl=300)
-def top_locations(limit: int = 10) -> pd.DataFrame:
-    sql = text("""
-        SELECT location, COUNT(*) AS count
-        FROM jobs
-        WHERE location IS NOT NULL AND location != ''
-        GROUP BY location
-        ORDER BY count DESC
-        LIMIT :limit
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn, params={"limit": limit})
-
-
 # ─── Salary ──────────────────────────────────────────────────────────────────
 
 @cached(ttl=300)
@@ -150,8 +169,9 @@ def salary_by_title(min_postings: int = 2, limit: int = 15) -> pd.DataFrame:
             ))                                            AS avg_mid,
             COUNT(*)                                      AS postings
         FROM jobs
-        WHERE (salary_min IS NOT NULL AND salary_min > 0)
-           OR (salary_max IS NOT NULL AND salary_max > 0)
+        WHERE salary_min > {SALARY_MIN_FLOOR}
+          AND salary_max < {SALARY_MAX_CEILING}
+          AND salary_min < salary_max
         GROUP BY title
         HAVING COUNT(*) >= :min_postings
         ORDER BY avg_max DESC
@@ -162,32 +182,15 @@ def salary_by_title(min_postings: int = 2, limit: int = 15) -> pd.DataFrame:
 
 
 @cached(ttl=300)
-def salary_by_country() -> pd.DataFrame:
-    sql = text("""
-        SELECT
-            c.country,
-            ROUND(AVG(j.salary_min)) AS avg_min,
-            ROUND(AVG(j.salary_max)) AS avg_max,
-            COUNT(*)                 AS postings
-        FROM jobs j
-        JOIN companies c ON j.company_id = c.id
-        WHERE j.salary_min IS NOT NULL AND j.salary_min > 0
-        GROUP BY c.country
-        ORDER BY avg_max DESC
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn)
-
-
-@cached(ttl=300)
 def salary_histogram() -> pd.DataFrame:
     """Midpoint salaries for histogram — shows distribution shape."""
     sql = text("""
         SELECT ROUND((salary_min + salary_max) / 2 / 10000.0) * 10000 AS bucket,
                COUNT(*) AS count
         FROM jobs
-        WHERE salary_min IS NOT NULL AND salary_min > 0
-          AND salary_max IS NOT NULL AND salary_max > 0
+        WHERE salary_min > {SALARY_MIN_FLOOR}
+          AND salary_max < {SALARY_MAX_CEILING}
+          AND salary_min < salary_max
         GROUP BY bucket
         ORDER BY bucket
     """)
@@ -207,8 +210,8 @@ def get_skill_salary_impact(limit=20):
                 FROM skills s
                 JOIN job_skills js ON s.id = js.skill_id
                 JOIN jobs j ON js.job_id = j.id
-                WHERE j.salary_min > 0 
-                  AND j.salary_max > 0
+                WHERE j.salary_min > {SALARY_MIN_FLOOR}
+                  AND j.salary_max < {SALARY_MAX_CEILING}
                   AND j.salary_min < j.salary_max
                 GROUP BY s.name
                 HAVING COUNT(DISTINCT js.job_id) >= 10
@@ -217,7 +220,7 @@ def get_skill_salary_impact(limit=20):
             """), {"limit": limit})
             return [dict(r._mapping) for r in result]
         except Exception as e:
-            print(f"get_skill_salary_impact error: {e}")
+            logger.warning("get_skill_salary_impact error: %s", e)
             return []
         
 @cached(ttl=300)
@@ -242,42 +245,6 @@ def skills_by_category() -> pd.DataFrame:
         JOIN skills s ON js.skill_id = s.id
         GROUP BY s.category
         ORDER BY job_count DESC
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn)
-
-
-@cached(ttl=300)
-def skills_vs_salary(limit: int = 15) -> pd.DataFrame:
-    sql = text("""
-        SELECT
-            s.name       AS skill,
-            s.category,
-            ROUND(AVG((j.salary_min + j.salary_max) / 2)) AS avg_salary,
-            COUNT(*)     AS job_count
-        FROM job_skills js
-        JOIN skills s ON js.skill_id = s.id
-        JOIN jobs   j ON js.job_id   = j.id
-        WHERE j.salary_min IS NOT NULL AND j.salary_min > 0
-          AND j.salary_max IS NOT NULL AND j.salary_max > 0
-        GROUP BY s.name, s.category
-        HAVING COUNT(*) >= 3
-        ORDER BY avg_salary DESC
-        LIMIT :limit
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn, params={"limit": limit})
-
-
-@cached(ttl=300)
-def seniority_breakdown() -> pd.DataFrame:
-    sql = text("""
-        SELECT
-            COALESCE(seniority, 'unspecified') AS seniority,
-            COUNT(*) AS count
-        FROM jobs
-        GROUP BY seniority
-        ORDER BY count DESC
     """)
     with _conn() as conn:
         return pd.read_sql(sql, conn)
@@ -311,8 +278,9 @@ def salary_by_category(min_postings: int = 2) -> pd.DataFrame:
             COUNT(*)                                       AS postings
         FROM jobs
         WHERE role_category IS NOT NULL
-          AND salary_min IS NOT NULL AND salary_min > 0
-          AND salary_max IS NOT NULL AND salary_max > 0
+          AND salary_min > {SALARY_MIN_FLOOR}
+          AND salary_max < {SALARY_MAX_CEILING}
+          AND salary_min < salary_max
         GROUP BY role_category
         HAVING COUNT(*) >= :min_postings
         ORDER BY avg_max DESC
@@ -400,7 +368,7 @@ def company_details(limit: int = 15) -> pd.DataFrame:
 
 # ─── Latest jobs ─────────────────────────────────────────────────────────────
 
-@cached(ttl=60)
+@cached(ttl=300)
 def latest_jobs(limit: int = 5) -> pd.DataFrame:
     """Most recently collected jobs — powers the Latest Feed widget."""
     sql = text("""
@@ -422,58 +390,6 @@ def latest_jobs(limit: int = 5) -> pd.DataFrame:
     """)
     with _conn() as conn:
         return pd.read_sql(sql, conn, params={"limit": limit})
-
-
-# ─── Trends ──────────────────────────────────────────────────────────────────
-
-@cached(ttl=300)
-def salary_vs_skill_count(limit: int = 500) -> pd.DataFrame:
-    """Per-job: salary_max vs number of skills listed — for scatter chart."""
-    sql = text("""
-        SELECT
-            j.id,
-            j.title,
-            j.salary_max,
-            COALESCE(j.role_category, 'other') AS role_category,
-            COUNT(js.skill_id)                 AS skill_count
-        FROM jobs j
-        LEFT JOIN job_skills js ON j.id = js.job_id
-        WHERE j.salary_max IS NOT NULL AND j.salary_max > 0
-        GROUP BY j.id, j.title, j.salary_max, j.role_category
-        HAVING COUNT(js.skill_id) > 0
-        ORDER BY j.salary_max DESC
-        LIMIT :limit
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn, params={"limit": limit})
-
-
-@cached(ttl=300)
-def remote_by_country() -> pd.DataFrame:
-    """Remote/hybrid/onsite breakdown per country (top 2 countries, min 10 jobs each)."""
-    sql = text("""
-        WITH top_countries AS (
-            SELECT c.country
-            FROM companies c
-            JOIN jobs j ON j.company_id = c.id
-            WHERE c.country IS NOT NULL AND c.country NOT IN ('WORLDWIDE', '')
-            GROUP BY c.country
-            HAVING COUNT(j.id) >= 10
-            ORDER BY COUNT(j.id) DESC
-            LIMIT 2
-        )
-        SELECT
-            c.country,
-            COALESCE(j.remote_type, 'unspecified') AS remote_type,
-            COUNT(*)                                AS count
-        FROM jobs j
-        JOIN companies c ON j.company_id = c.id
-        WHERE c.country IN (SELECT country FROM top_countries)
-        GROUP BY c.country, j.remote_type
-        ORDER BY c.country, count DESC
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn)
 
 
 _ROLE_CASE = """\
@@ -500,38 +416,6 @@ CASE
         THEN 'product'
     ELSE 'software_engineering'
 END"""
-
-
-@cached(ttl=300)
-def role_demand_by_country() -> pd.DataFrame:
-    """Role category counts split by top 2 countries (min 10 jobs each).
-
-    Uses title-based role inference as a fallback before AI extraction runs.
-    The top-countries CTE is dynamic so the chart auto-populates when GB data arrives.
-    """
-    sql = text(f"""
-        WITH top_countries AS (
-            SELECT c.country
-            FROM companies c
-            JOIN jobs j ON j.company_id = c.id
-            WHERE c.country IS NOT NULL AND c.country NOT IN ('WORLDWIDE', '')
-            GROUP BY c.country
-            HAVING COUNT(j.id) >= 10
-            ORDER BY COUNT(j.id) DESC
-            LIMIT 2
-        )
-        SELECT
-            {_ROLE_CASE} AS role_category,
-            c.country,
-            COUNT(*) AS count
-        FROM jobs j
-        JOIN companies c ON j.company_id = c.id
-        WHERE c.country IN (SELECT country FROM top_countries)
-        GROUP BY 1, c.country
-        ORDER BY count DESC
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn)
 
 
 # ─── Global coverage ─────────────────────────────────────────────────────────
@@ -585,7 +469,7 @@ def skills_count() -> int:
         return int(conn.execute(text("SELECT COUNT(*) FROM skills")).scalar() or 0)
 
 
-@cached(ttl=60)
+@cached(ttl=300)
 def extraction_progress() -> dict:
     """Returns total / done / pending counts for AI extraction status."""
     sql = text("""
@@ -663,7 +547,6 @@ def get_jobs_filtered(
             j.id, j.title, c.name AS company, j.location,
             j.salary_min, j.salary_max, j.description,
             j.remote_type, j.seniority, c.country, j.source_url,
-            j.extracted_skills AS skills,
             j.extraction_status,
             j.collected_at AS scraped_at
         FROM jobs j
@@ -682,61 +565,6 @@ def get_jobs_filtered(
         df    = pd.read_sql(data_sql, conn, params=page_params)
 
     return df, total
-
-
-def browse_jobs(limit: int = 2000) -> pd.DataFrame:
-    sql = text("""
-        SELECT
-            j.id,
-            j.title,
-            c.name        AS company,
-            j.location,
-            j.salary_min,
-            j.salary_max,
-            j.description,
-            j.remote_type,
-            j.seniority,
-            c.country,
-            j.source_url
-        FROM jobs j
-        JOIN companies c ON j.company_id = c.id
-        ORDER BY j.id DESC
-        LIMIT :limit
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn, params={"limit": limit})
-
-
-def jobs_for_matching(limit: int = 300) -> pd.DataFrame:
-    """Recent jobs with their tagged skills — used by the Career Coach."""
-    sql = text("""
-        SELECT
-            j.id,
-            j.title,
-            j.location,
-            j.source_url,
-            j.salary_min,
-            j.salary_max,
-            j.remote_type,
-            j.seniority,
-            c.name    AS company_name,
-            c.country,
-            STRING_AGG(s.name, ',') AS skills_csv
-        FROM jobs j
-        JOIN companies c  ON j.company_id = c.id
-        LEFT JOIN job_skills js ON js.job_id  = j.id
-        LEFT JOIN skills s      ON s.id = js.skill_id
-        GROUP BY j.id, c.name, c.country
-        ORDER BY j.collected_at DESC NULLS LAST
-        LIMIT :limit
-    """)
-    with _conn() as conn:
-        df = pd.read_sql(sql, conn, params={"limit": limit})
-    df["skills_list"] = df["skills_csv"].apply(
-        lambda x: [s.strip() for s in x.split(",") if s.strip()]
-        if isinstance(x, str) else []
-    )
-    return df
 
 
 # ─── REST API queries ─────────────────────────────────────────────────────────
@@ -786,8 +614,9 @@ def salary_analytics(
 ) -> pd.DataFrame:
     """Salary statistics with optional role / location / seniority filters."""
     conditions = [
-        "j.salary_min IS NOT NULL AND j.salary_min > 0",
-        "j.salary_max IS NOT NULL AND j.salary_max > 0",
+        f"j.salary_min > {SALARY_MIN_FLOOR}",
+        f"j.salary_max < {SALARY_MAX_CEILING}",
+        "j.salary_min < j.salary_max",
     ]
     params: dict = {}
 
@@ -837,7 +666,9 @@ def locations_heatmap(limit: int = 15) -> pd.DataFrame:
                 * 100.0 / NULLIF(COUNT(*), 0)
             )                                                                AS remote_pct,
             ROUND(AVG(
-                CASE WHEN j.salary_min > 0 AND j.salary_max > 0
+                CASE WHEN j.salary_min > {SALARY_MIN_FLOOR}
+                          AND j.salary_max < {SALARY_MAX_CEILING}
+                          AND j.salary_min < j.salary_max
                      THEN (j.salary_min + j.salary_max) / 2.0 END
             ))                                                               AS avg_salary
         FROM jobs j
@@ -852,7 +683,7 @@ def locations_heatmap(limit: int = 15) -> pd.DataFrame:
         return pd.read_sql(sql, conn, params={"limit": limit})
 
 
-@cached(ttl=60)
+@cached(ttl=300)
 def jobs_freshness() -> pd.DataFrame:
     """Ingestion stats broken down by source — last 24h / 7d / 30d counts."""
     sql = text("""
@@ -870,6 +701,7 @@ def jobs_freshness() -> pd.DataFrame:
         return pd.read_sql(sql, conn)
 
 
+@cached(ttl=300)
 def job_by_id(job_id: int) -> dict | None:
     """Full job detail by primary key.  Returns None if not found."""
     sql = text("""
@@ -878,17 +710,27 @@ def job_by_id(job_id: int) -> dict | None:
             j.description,   j.salary_min,   j.salary_max,
             j.remote_type,   j.seniority,    j.source,
             j.source_url,    j.collected_at, j.posted_date,
-            j.extracted_skills, j.extracted_tools, j.role_category,
+            j.role_category, j.extraction_status,
             c.name AS company, c.country
         FROM jobs j
         JOIN companies c ON j.company_id = c.id
         WHERE j.id = :job_id
     """)
+    skills_sql = text("""
+        SELECT s.name
+        FROM skills s
+        JOIN job_skills js ON s.id = js.skill_id
+        WHERE js.job_id = :job_id
+        ORDER BY s.name
+    """)
     with _conn() as conn:
         row = conn.execute(sql, {"job_id": job_id}).mappings().first()
-    if row is None:
-        return None
-    return dict(row)
+        if row is None:
+            return None
+        d = dict(row)
+        skill_rows = conn.execute(skills_sql, {"job_id": job_id}).fetchall()
+        d["skills"] = [r[0] for r in skill_rows]
+    return d
 
 
 # ─── Premium analytics (hero + redesigned pages) ─────────────────────────────
@@ -919,9 +761,9 @@ def hero_stats() -> dict:
                 ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP
                     (ORDER BY (salary_min + salary_max) / 2.0))                    AS median_salary
             FROM jobs
-            WHERE salary_min >= 1000 AND salary_max >= 1000
+            WHERE salary_min > {SALARY_MIN_FLOOR}
+              AND salary_max < {SALARY_MAX_CEILING}
               AND salary_min < salary_max
-              AND salary_max <= 1000000
         )
         SELECT
             (SELECT name FROM top_skill)    AS top_skill,
@@ -941,14 +783,22 @@ def hero_stats() -> dict:
 
 @cached(ttl=300)
 def get_top_skills(limit: int = 20) -> pd.DataFrame:
-    """Top skills with mention count and % of total jobs — for bar charts."""
+    """Top skills with mention count and % of skill-analyzed jobs — for bar charts.
+
+    Denominator = COUNT(DISTINCT job_id) FROM job_skills, i.e. jobs that
+    actually have skills populated, not all extracted jobs.  This gives the
+    realistic 'X% of jobs require this skill' figure.
+    """
     sql = text("""
         SELECT
-            s.name                                                   AS skill,
+            s.name                                                          AS skill,
             s.category,
-            COUNT(js.job_id)                                         AS mention_count,
-            ROUND(100.0 * COUNT(js.job_id) /
-                NULLIF((SELECT COUNT(*) FROM jobs), 0))              AS pct
+            COUNT(DISTINCT js.job_id)                                       AS mention_count,
+            ROUND(100.0 * COUNT(DISTINCT js.job_id) /
+                NULLIF(
+                    (SELECT COUNT(DISTINCT job_id) FROM job_skills),
+                    0
+                ))                                                          AS pct
         FROM skills s
         JOIN job_skills js ON s.id = js.skill_id
         GROUP BY s.id, s.name, s.category
@@ -961,25 +811,36 @@ def get_top_skills(limit: int = 20) -> pd.DataFrame:
 
 @cached(ttl=300)
 def get_salary_by_seniority() -> pd.DataFrame:
-    """Salary range by AI-extracted seniority level."""
+    """Salary range by AI-extracted seniority level.
+
+    Uses percentile-based min/max (P25/P75) to eliminate outliers.
+    Salary band: 5k–400k to exclude hourly rates and multi-million errors.
+    Groups by LOWER(TRIM(seniority)) to prevent duplicate rows.
+    """
     sql = text("""
         SELECT
-            seniority,
+            LOWER(TRIM(j.seniority))                                        AS seniority,
             COUNT(*)                                                        AS job_count,
             ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP
-                (ORDER BY (salary_min + salary_max) / 2.0))                AS median_sal,
-            ROUND(AVG((salary_min + salary_max) / 2.0))                    AS avg_sal,
-            ROUND(MIN(salary_min))                                          AS min_sal,
-            ROUND(MAX(salary_max))                                          AS max_sal
-        FROM jobs
-        WHERE salary_min >= 1000 AND salary_max >= 1000
-          AND salary_min < salary_max
-          AND salary_max <= 1000000
-          AND seniority IS NOT NULL
-          AND seniority NOT IN ('unknown', 'unspecified')
-        GROUP BY seniority
-        HAVING COUNT(*) >= 3
-        ORDER BY median_sal DESC
+                (ORDER BY (j.salary_min + j.salary_max) / 2.0))            AS median_sal,
+            ROUND(AVG((j.salary_min + j.salary_max) / 2.0))                AS avg_sal,
+            ROUND(PERCENTILE_CONT(0.25) WITHIN GROUP
+                (ORDER BY j.salary_min))                                    AS min_sal,
+            ROUND(PERCENTILE_CONT(0.75) WITHIN GROUP
+                (ORDER BY j.salary_max))                                    AS max_sal,
+            COUNT(*) FILTER (WHERE UPPER(c.country) = 'GB')                AS uk_count,
+            COUNT(*) FILTER (WHERE UPPER(c.country) = 'US')                AS us_count
+        FROM jobs j
+        JOIN companies c ON j.company_id = c.id
+        WHERE j.salary_min > {SALARY_MIN_FLOOR}
+          AND j.salary_max < {SALARY_MAX_CEILING}
+          AND j.salary_min < j.salary_max
+          AND j.seniority IS NOT NULL
+          AND TRIM(j.seniority) != ''
+          AND LOWER(TRIM(j.seniority)) NOT IN ('unknown', 'unspecified', 'n/a', 'other')
+        GROUP BY LOWER(TRIM(j.seniority))
+        HAVING COUNT(*) >= 10
+        ORDER BY median_sal ASC
     """)
     with _conn() as conn:
         return pd.read_sql(sql, conn)
@@ -1008,6 +869,7 @@ def get_role_breakdown() -> pd.DataFrame:
 
 # ─── Company Radar ────────────────────────────────────────────────────────────
 
+@cached(ttl=300)
 def company_jobs(company_name: str) -> pd.DataFrame:
     """All jobs for a specific company — migrated from company_profile.py."""
     sql = text("""
@@ -1021,105 +883,6 @@ def company_jobs(company_name: str) -> pd.DataFrame:
     """)
     with _conn() as conn:
         return pd.read_sql(sql, conn, params={"name": company_name})
-
-
-def company_skills(company_name: str, limit: int = 15) -> pd.DataFrame:
-    """Skills required by a company, with % vs total company job count."""
-    sql = text("""
-        SELECT
-            s.name,
-            COUNT(js.job_id)                                       AS cnt,
-            ROUND(100.0 * COUNT(js.job_id) / NULLIF(
-                (SELECT COUNT(*) FROM jobs j2
-                 JOIN companies c2 ON j2.company_id = c2.id
-                 WHERE c2.name = :name), 0))                       AS pct
-        FROM skills s
-        JOIN job_skills js ON js.skill_id = s.id
-        JOIN jobs j        ON j.id = js.job_id
-        JOIN companies c   ON j.company_id = c.id
-        WHERE c.name = :name
-        GROUP BY s.name
-        ORDER BY cnt DESC
-        LIMIT :lim
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn, params={"name": company_name, "lim": limit})
-
-
-def company_skill_vs_market(company_name: str, limit: int = 12) -> pd.DataFrame:
-    """
-    Company skill demand vs market baseline.
-    Returns: skill, company_pct, market_pct, delta
-    delta > 0 = company over-indexes on this skill vs the market.
-    """
-    sql = text("""
-        WITH company_total AS (
-            SELECT COUNT(*) AS n
-            FROM jobs j JOIN companies c ON j.company_id = c.id
-            WHERE c.name = :name
-        ),
-        total_jobs AS (SELECT COUNT(*) AS n FROM jobs),
-        co_skills AS (
-            SELECT s.name, COUNT(js.job_id) AS co_cnt
-            FROM skills s
-            JOIN job_skills js ON js.skill_id = s.id
-            JOIN jobs j        ON j.id = js.job_id
-            JOIN companies c   ON j.company_id = c.id
-            WHERE c.name = :name
-            GROUP BY s.name
-        ),
-        mkt_skills AS (
-            SELECT s.name, COUNT(js.job_id) AS mkt_cnt
-            FROM skills s
-            JOIN job_skills js ON js.skill_id = s.id
-            GROUP BY s.name
-        )
-        SELECT
-            cs.name                                                            AS skill,
-            ROUND(100.0 * cs.co_cnt  / NULLIF((SELECT n FROM company_total), 0)) AS company_pct,
-            ROUND(100.0 * ms.mkt_cnt / NULLIF((SELECT n FROM total_jobs),    0)) AS market_pct,
-            ROUND(100.0 * cs.co_cnt  / NULLIF((SELECT n FROM company_total), 0))
-            - ROUND(100.0 * ms.mkt_cnt / NULLIF((SELECT n FROM total_jobs),  0)) AS delta
-        FROM co_skills cs
-        JOIN mkt_skills ms ON cs.name = ms.name
-        ORDER BY cs.co_cnt DESC
-        LIMIT :lim
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn, params={"name": company_name, "lim": limit})
-
-
-def company_hiring_momentum(company_name: str, weeks: int = 12) -> pd.DataFrame:
-    """Weekly job posting count for a company — detect hiring acceleration/deceleration."""
-    sql = text("""
-        SELECT
-            date_trunc('week', j.collected_at)::date  AS week_start,
-            COUNT(*)                                   AS jobs_posted
-        FROM jobs j
-        JOIN companies c ON j.company_id = c.id
-        WHERE c.name = :name
-          AND j.collected_at >= NOW() - (:weeks * INTERVAL '1 week')
-        GROUP BY week_start
-        ORDER BY week_start
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn, params={"name": company_name, "weeks": weeks})
-
-
-def search_companies(query: str, limit: int = 10) -> list[str]:
-    """Fuzzy company name search — migrated from company_profile.py."""
-    sql = text("""
-        SELECT DISTINCT c.name
-        FROM companies c
-        JOIN jobs j ON j.company_id = c.id
-        WHERE lower(c.name) LIKE :q
-        GROUP BY c.name
-        ORDER BY COUNT(j.id) DESC
-        LIMIT :lim
-    """)
-    with _conn() as conn:
-        rows = conn.execute(sql, {"q": f"%{query.lower()}%", "lim": limit}).fetchall()
-    return [r[0] for r in rows]
 
 
 @cached(ttl=300)
@@ -1138,151 +901,9 @@ def top_companies_list(limit: int = 100) -> list[str]:
     return [r[0] for r in rows]
 
 
-# ─── Market Pulse (time-series signals) ──────────────────────────────────────
-
-@cached(ttl=300)
-def hiring_by_week(weeks: int = 12) -> pd.DataFrame:
-    """Weekly job posting count + unique companies — real collected_at timestamps."""
-    sql = text("""
-        SELECT
-            date_trunc('week', collected_at)::date  AS week_start,
-            COUNT(*)                                AS jobs_posted,
-            COUNT(DISTINCT company_id)              AS companies_hiring
-        FROM jobs
-        WHERE collected_at >= NOW() - (:weeks * INTERVAL '1 week')
-        GROUP BY week_start
-        ORDER BY week_start
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn, params={"weeks": weeks})
-
-
-@cached(ttl=300)
-def skill_velocity(days: int = 30, limit: int = 20) -> pd.DataFrame:
-    """
-    Skills ranked by rate-of-change in job demand.
-    Compares recent half-window vs prior half-window.
-    velocity_pct > 0 = growing, < 0 = declining.
-    """
-    half = days // 2
-    sql = text("""
-        WITH recent AS (
-            SELECT s.name, COUNT(*) AS cnt
-            FROM skills s
-            JOIN job_skills js ON js.skill_id = s.id
-            JOIN jobs j        ON j.id = js.job_id
-            WHERE j.collected_at >= NOW() - (:half * INTERVAL '1 day')
-            GROUP BY s.name
-        ),
-        baseline AS (
-            SELECT s.name, COUNT(*) AS cnt
-            FROM skills s
-            JOIN job_skills js ON js.skill_id = s.id
-            JOIN jobs j        ON j.id = js.job_id
-            WHERE j.collected_at >= NOW() - (:days * INTERVAL '1 day')
-              AND j.collected_at <  NOW() - (:half * INTERVAL '1 day')
-            GROUP BY s.name
-        )
-        SELECT
-            r.name                                                     AS skill,
-            r.cnt                                                      AS recent_count,
-            COALESCE(b.cnt, 0)                                         AS baseline_count,
-            CASE
-                WHEN COALESCE(b.cnt, 0) = 0 THEN 100
-                ELSE ROUND(100.0 * (r.cnt - COALESCE(b.cnt, 0)) / b.cnt)
-            END                                                        AS velocity_pct
-        FROM recent r
-        LEFT JOIN baseline b ON r.name = b.name
-        WHERE r.cnt >= 5
-        ORDER BY velocity_pct DESC
-        LIMIT :limit
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn, params={"half": half, "days": days, "limit": limit})
-
-
-@cached(ttl=300)
-def market_change_summary(days: int = 14) -> dict:
-    """
-    Concrete market change signals: new jobs, delta vs prior period,
-    remote trend, top new skill. All from real DB data — never simulated.
-    """
-    sql = text("""
-        WITH recent AS (
-            SELECT id, company_id, remote_type, role_category
-            FROM jobs
-            WHERE collected_at >= NOW() - (:days * INTERVAL '1 day')
-        ),
-        prior AS (
-            SELECT id, company_id, remote_type
-            FROM jobs
-            WHERE collected_at >= NOW() - (:days * 2 * INTERVAL '1 day')
-              AND collected_at <  NOW() - (:days     * INTERVAL '1 day')
-        ),
-        top_new_skill AS (
-            SELECT s.name
-            FROM skills s
-            JOIN job_skills js ON js.skill_id = s.id
-            JOIN jobs j        ON j.id = js.job_id
-            WHERE j.collected_at >= NOW() - (:days * INTERVAL '1 day')
-            GROUP BY s.name
-            ORDER BY COUNT(*) DESC LIMIT 1
-        ),
-        top_new_role AS (
-            SELECT role_category
-            FROM jobs
-            WHERE collected_at >= NOW() - (:days * INTERVAL '1 day')
-              AND role_category IS NOT NULL
-            GROUP BY role_category
-            ORDER BY COUNT(*) DESC LIMIT 1
-        )
-        SELECT
-            (SELECT COUNT(*) FROM recent)                   AS new_jobs,
-            (SELECT COUNT(*) FROM prior)                    AS new_jobs_prior,
-            (SELECT COUNT(DISTINCT company_id) FROM recent) AS new_companies,
-            (SELECT name FROM top_new_skill)                AS top_new_skill,
-            (SELECT role_category FROM top_new_role)        AS top_new_role,
-            (SELECT ROUND(100.0 * COUNT(CASE WHEN remote_type='remote' THEN 1 END) / NULLIF(COUNT(*), 0))
-             FROM recent)                                   AS remote_pct_recent,
-            (SELECT ROUND(100.0 * COUNT(CASE WHEN remote_type='remote' THEN 1 END) / NULLIF(COUNT(*), 0))
-             FROM prior)                                    AS remote_pct_prior
-    """)
-    try:
-        with _conn() as conn:
-            row = dict(conn.execute(sql, {"days": days}).mappings().one())
-        new_j   = int(row.get("new_jobs",       0) or 0)
-        prior_j = int(row.get("new_jobs_prior", 0) or 0)
-        row["jobs_delta_pct"] = (
-            round((new_j - prior_j) / max(prior_j, 1) * 100) if prior_j > 0 else 0
-        )
-        rem_r = float(row.get("remote_pct_recent") or 0)
-        rem_p = float(row.get("remote_pct_prior")  or 0)
-        row["remote_delta_pct"] = round(rem_r - rem_p, 1)
-        return row
-    except Exception:
-        return {}
-
-
-def role_trend_by_week(weeks: int = 8) -> pd.DataFrame:
-    """Weekly job count per role_category — for spotting growing/contracting roles."""
-    sql = text("""
-        SELECT
-            date_trunc('week', collected_at)::date  AS week_start,
-            role_category,
-            COUNT(*)                                AS job_count
-        FROM jobs
-        WHERE collected_at >= NOW() - (:weeks * INTERVAL '1 week')
-          AND role_category IS NOT NULL
-          AND role_category NOT IN ('other', 'unclassified')
-        GROUP BY week_start, role_category
-        ORDER BY week_start, job_count DESC
-    """)
-    with _conn() as conn:
-        return pd.read_sql(sql, conn, params={"weeks": weeks})
-
-
 # ─── Match Me helpers ─────────────────────────────────────────────────────────
 
+@cached(ttl=300)
 def jobs_for_scoring(limit: int = 500) -> pd.DataFrame:
     """
     Jobs with full skill lists for the weighted scoring engine.
@@ -1328,8 +949,48 @@ def jobs_for_scoring(limit: int = 500) -> pd.DataFrame:
     return df
 
 
+@cached(ttl=300)
+def jobs_matching_user_skills(user_skills: list[str], limit: int = 5) -> pd.DataFrame:
+    """
+    Jobs that need at least one of the user's skills.
+    Ranks by number of overlapping skills, then recency.
+    """
+    if not user_skills:
+        return pd.DataFrame()
+    sql = text("""
+        SELECT
+            j.id,
+            j.title,
+            c.name AS company_name,
+            j.location,
+            j.source_url,
+            j.salary_min,
+            j.salary_max,
+            j.seniority,
+            COUNT(DISTINCT s.id) AS overlap
+        FROM jobs j
+        JOIN companies c   ON j.company_id = c.id
+        JOIN job_skills js ON j.id = js.job_id
+        JOIN skills s      ON s.id = js.skill_id
+        WHERE LOWER(s.name) = ANY(:user_skills)
+          AND j.extraction_status = 'done'
+        GROUP BY j.id, c.name
+        ORDER BY overlap DESC, j.id DESC
+        LIMIT :limit
+    """)
+    with _conn() as conn:
+        return pd.read_sql(
+            sql, conn,
+            params={
+                "user_skills": [s.lower() for s in user_skills],
+                "limit":       limit,
+            },
+        )
+
+
 # ── Platform intelligence ──────────────────────────────────────────────────────
 
+@cached(ttl=300)
 def today_story() -> dict:
     """
     Single most striking market insight for the 'Today's Story' callout.
@@ -1344,7 +1005,9 @@ def today_story() -> dict:
                 FROM   job_skills js
                 JOIN   skills s ON s.id = js.skill_id
                 JOIN   jobs   j ON j.id = js.job_id
-                WHERE  j.salary_max BETWEEN 30000 AND 500000
+                WHERE  j.salary_max BETWEEN {SALARY_MIN_FLOOR} AND {SALARY_MAX_CEILING}
+                  AND  j.salary_min > {SALARY_MIN_FLOOR}
+                  AND  j.salary_min < j.salary_max
                   AND  j.collected_at >= NOW() - INTERVAL '14 days'
                 GROUP  BY s.name
                 HAVING COUNT(*) >= 5
@@ -1361,7 +1024,7 @@ def today_story() -> dict:
                     ),
                     "stat":       f"${int(row[1]) // 1000}k",
                     "stat_label": "avg salary",
-                    "stat_color": "#10b981",
+                    "stat_color": "#1D6B48",
                 }
         except Exception:
             pass
@@ -1384,7 +1047,7 @@ def today_story() -> dict:
                     ),
                     "stat":       str(int(row[1])),
                     "stat_label": "new postings",
-                    "stat_color": "#6366f1",
+                    "stat_color": "#1E40AF",
                 }
         except Exception:
             pass
@@ -1405,7 +1068,7 @@ def today_story() -> dict:
                     "detail":     "Remote-first hiring continues to dominate the tech market.",
                     "stat":       f"{row[0]}%",
                     "stat_label": "remote share",
-                    "stat_color": "#06b6d4",
+                    "stat_color": "#0C7AB0",
                 }
         except Exception:
             pass
@@ -1413,6 +1076,7 @@ def today_story() -> dict:
     return {}
 
 
+@cached(ttl=300)
 def search_stats(term: str) -> dict:
     """
     Quick stats for a search term: job count, median salary, top hiring company.
@@ -1428,7 +1092,8 @@ def search_stats(term: str) -> dict:
                     COUNT(*)                                                   AS cnt,
                     PERCENTILE_CONT(0.5) WITHIN GROUP (
                         ORDER BY j.salary_max
-                    ) FILTER (WHERE j.salary_max > 0)                         AS med_sal,
+                    ) FILTER (WHERE j.salary_max > {SALARY_MIN_FLOOR}
+                                AND j.salary_max < {SALARY_MAX_CEILING})                    AS med_sal,
                     (
                         SELECT c2.name
                         FROM   jobs j2 JOIN companies c2 ON j2.company_id = c2.id
@@ -1447,3 +1112,362 @@ def search_stats(term: str) -> dict:
         except Exception:
             pass
     return {}
+
+
+# ─── Market Intelligence queries ─────────────────────────────────────────────
+
+@cached(ttl=300)
+def get_remote_breakdown() -> list:
+    """Remote / Hybrid / On-site breakdown — for Market Intelligence donut."""
+    try:
+        sql = text("""
+            SELECT
+                COALESCE(remote_type, 'unknown') AS remote_type,
+                COUNT(*) AS count
+            FROM jobs
+            WHERE remote_type IS NOT NULL
+              AND remote_type != ''
+              AND remote_type != 'unknown'
+            GROUP BY remote_type
+            ORDER BY count DESC
+        """)
+        with _conn() as conn:
+            rows = conn.execute(sql).fetchall()
+            return [dict(r._mapping) for r in rows]
+    except Exception as e:
+        logger.warning("get_remote_breakdown: %s", e)
+        return []
+
+
+@cached(ttl=300)
+def get_top_companies(n: int = 15) -> list:
+    """Top N companies by job count with average disclosed salary."""
+    try:
+        sql = text("""
+            SELECT
+                c.name,
+                COUNT(j.id) AS job_count,
+                ROUND(
+                    AVG((j.salary_min + j.salary_max) / 2.0)
+                    FILTER (WHERE j.salary_min > {SALARY_MIN_FLOOR}
+                               AND j.salary_max < {SALARY_MAX_CEILING}
+                               AND j.salary_min < j.salary_max)
+                ) AS avg_salary
+            FROM companies c
+            JOIN jobs j ON j.company_id = c.id
+            GROUP BY c.id, c.name
+            ORDER BY job_count DESC
+            LIMIT :n
+        """)
+        with _conn() as conn:
+            rows = conn.execute(sql, {"n": n}).fetchall()
+            return [dict(r._mapping) for r in rows]
+    except Exception as e:
+        logger.warning("get_top_companies: %s", e)
+        return []
+
+
+@cached(ttl=300)
+def get_skill_salary_matrix(n: int = 20) -> list:
+    """Skill × salary bubble data — demand (job count) vs average salary."""
+    try:
+        sql = text("""
+            SELECT
+                s.name AS skill,
+                COUNT(DISTINCT js.job_id) AS job_count,
+                ROUND(AVG((j.salary_min + j.salary_max) / 2.0)) AS avg_salary
+            FROM skills s
+            JOIN job_skills js ON s.id = js.skill_id
+            JOIN jobs j ON j.id = js.job_id
+            WHERE j.salary_min > {SALARY_MIN_FLOOR}
+              AND j.salary_max < {SALARY_MAX_CEILING}
+              AND j.salary_min < j.salary_max
+            GROUP BY s.id, s.name
+            HAVING COUNT(DISTINCT js.job_id) > 5
+            ORDER BY avg_salary DESC
+            LIMIT :n
+        """)
+        with _conn() as conn:
+            rows = conn.execute(sql, {"n": n}).fetchall()
+            return [dict(r._mapping) for r in rows]
+    except Exception as e:
+        logger.warning("get_skill_salary_matrix: %s", e)
+        return []
+
+
+@cached(ttl=300)
+def get_jobs_over_time() -> list:
+    """Daily job collection counts for last 30 days — list format for MI chart."""
+    try:
+        df = jobs_over_time(30)
+        if df.empty:
+            return []
+        return df.rename(columns={"new_jobs": "count"}).to_dict("records")
+    except Exception as e:
+        logger.warning("get_jobs_over_time: %s", e)
+        return []
+
+
+# ─── Skill Gap Advisor ──────────────────────────────────────────────────────
+
+@cached(ttl=300)
+def get_skill_gap_for_role(
+    target_role: str,
+    user_skills: tuple[str, ...] = (),
+    limit: int = 10,
+) -> dict:
+    """Given a target role and current skills, return the most valuable skills to learn."""
+    try:
+        with _conn() as conn:
+            # Find jobs matching target role
+            role_jobs = conn.execute(text("""
+                SELECT j.id
+                FROM jobs j
+                WHERE j.extraction_status = 'done'
+                  AND (
+                    LOWER(j.title) LIKE :role
+                    OR LOWER(j.role_category) LIKE :role
+                  )
+                LIMIT 2000
+            """), {"role": f"%{target_role.lower()}%"}).fetchall()
+
+            if not role_jobs:
+                return {"skill_gaps": [], "total_jobs": 0}
+
+            job_ids = [r[0] for r in role_jobs]
+            total = len(job_ids)
+
+            # Skills most needed in those jobs (with salary data)
+            needed = conn.execute(text("""
+                SELECT s.name,
+                       COUNT(DISTINCT js.job_id)     AS freq,
+                       ROUND(AVG(
+                           CASE WHEN j.salary_min > {SALARY_MIN_FLOOR} AND j.salary_max < {SALARY_MAX_CEILING}
+                                THEN (j.salary_min + j.salary_max) / 2.0
+                           END
+                       ))                            AS avg_salary
+                FROM skills s
+                JOIN job_skills js ON s.id = js.skill_id
+                JOIN jobs j        ON j.id = js.job_id
+                WHERE js.job_id = ANY(:ids)
+                GROUP BY s.id, s.name
+                ORDER BY freq DESC
+                LIMIT 30
+            """), {"ids": job_ids}).fetchall()
+
+            user_lower = {sk.lower() for sk in user_skills}
+
+            gaps = []
+            for r in needed:
+                skill = r[0]
+                if skill.lower() in user_lower:
+                    continue
+                freq = int(r[1])
+                avg_sal = int(r[2] or 0)
+                freq_pct = round(freq / max(total, 1) * 100)
+                gaps.append({
+                    "skill":      skill,
+                    "frequency":  freq,
+                    "pct":        freq_pct,
+                    "avg_salary": avg_sal,
+                    "salary_k":   avg_sal // 1000,
+                    "priority": (
+                        "critical"  if freq_pct > 40 else
+                        "important" if freq_pct > 20 else
+                        "useful"
+                    ),
+                })
+
+            return {
+                "target_role": target_role,
+                "total_jobs":  total,
+                "user_skills": list(user_skills),
+                "skill_gaps":  gaps[:limit],
+            }
+    except Exception as e:
+        logger.warning("get_skill_gap_for_role: %s", e)
+        return {"skill_gaps": [], "total_jobs": 0}
+
+
+@cached(ttl=300)
+def get_fastest_growing_skills(days: int = 30, limit: int = 10) -> list[dict]:
+    """Skills with fastest-growing demand (recent vs total ratio)."""
+    try:
+        with _conn() as conn:
+            rows = conn.execute(text("""
+                SELECT s.name,
+                       COUNT(DISTINCT js.job_id) AS total,
+                       COUNT(DISTINCT
+                           CASE WHEN j.collected_at > NOW() - INTERVAL '14 days'
+                                THEN js.job_id END
+                       ) AS recent
+                FROM skills s
+                JOIN job_skills js ON s.id = js.skill_id
+                JOIN jobs j        ON j.id = js.job_id
+                GROUP BY s.id, s.name
+                HAVING COUNT(DISTINCT js.job_id) > 50
+                ORDER BY (
+                    COUNT(DISTINCT
+                        CASE WHEN j.collected_at > NOW() - INTERVAL '14 days'
+                             THEN js.job_id END
+                    )::float / NULLIF(COUNT(DISTINCT js.job_id), 0)
+                ) DESC
+                LIMIT :limit
+            """), {"limit": limit}).fetchall()
+
+            return [
+                {
+                    "skill":  r[0],
+                    "total":  int(r[1]),
+                    "recent": int(r[2]),
+                    "trend":  round(int(r[2]) / max(int(r[1]), 1) * 100),
+                }
+                for r in rows
+            ]
+    except Exception as e:
+        logger.warning("get_fastest_growing_skills: %s", e)
+        return []
+
+
+# ─── AI Impact / Readiness ──────────────────────────────────────────────────
+
+@cached(ttl=3600)
+def get_ai_impact_by_role() -> list[dict]:
+    """AI safety/risk score per role category based on real job description analysis."""
+    try:
+        with _conn() as conn:
+            rows = conn.execute(text("""
+                SELECT
+                    role_category,
+                    COUNT(*)                                          AS total,
+                    COUNT(CASE WHEN
+                        LOWER(description) LIKE '%ai tool%'
+                        OR LOWER(description) LIKE '%copilot%'
+                        OR LOWER(description) LIKE '%automate%'
+                        OR LOWER(description) LIKE '%gpt%'
+                        OR LOWER(description) LIKE '%llm%'
+                        OR LOWER(description) LIKE '%generative ai%'
+                    THEN 1 END)                                       AS ai_mentions,
+                    COUNT(CASE WHEN
+                        LOWER(title) LIKE '%ai%'
+                        OR LOWER(title) LIKE '%ml%'
+                        OR LOWER(title) LIKE '%machine learning%'
+                    THEN 1 END)                                       AS ai_roles,
+                    ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (
+                        ORDER BY (salary_min + salary_max) / 2.0
+                    ))                                                AS median_salary
+                FROM jobs
+                WHERE role_category IS NOT NULL
+                  AND extraction_status = 'done'
+                  AND salary_min > {SALARY_MIN_FLOOR}
+                  AND salary_max < {SALARY_MAX_CEILING}
+                GROUP BY role_category
+                HAVING COUNT(*) > 10
+                ORDER BY total DESC
+            """)).fetchall()
+
+            results = []
+            for r in rows:
+                total     = int(r[1])
+                ai_ment   = int(r[2])
+                ai_roles  = int(r[3])
+                med_sal   = int(r[4] or 0)
+
+                ai_pct      = round(ai_ment / max(total, 1) * 100)
+                ai_role_pct = round(ai_roles / max(total, 1) * 100)
+
+                risk   = max(0, min(100, ai_pct - ai_role_pct * 2))
+                safety = max(0, min(100, int(100 - risk + ai_role_pct * 1.5)))
+
+                results.append({
+                    "role":          r[0],
+                    "total":         total,
+                    "ai_pct":        ai_pct,
+                    "ai_role_pct":   ai_role_pct,
+                    "risk_score":    risk,
+                    "safety_score":  safety,
+                    "median_salary": med_sal,
+                    "verdict": (
+                        "AI-Native"    if ai_role_pct > 30 else
+                        "AI-Resilient" if risk < 20 else
+                        "Adapting"     if risk < 50 else
+                        "Disrupted"
+                    ),
+                })
+
+            return sorted(results, key=lambda x: x["safety_score"], reverse=True)
+    except Exception as e:
+        logger.warning("get_ai_impact_by_role: %s", e)
+        return []
+
+
+# ─── Global Salary Comparison ───────────────────────────────────────────────
+
+_COUNTRY_NAMES = {
+    "US": "\U0001f1fa\U0001f1f8 United States",
+    "GB": "\U0001f1ec\U0001f1e7 United Kingdom",
+    "DE": "\U0001f1e9\U0001f1ea Germany",
+    "CA": "\U0001f1e8\U0001f1e6 Canada",
+    "AU": "\U0001f1e6\U0001f1fa Australia",
+    "FR": "\U0001f1eb\U0001f1f7 France",
+    "NL": "\U0001f1f3\U0001f1f1 Netherlands",
+    "SG": "\U0001f1f8\U0001f1ec Singapore",
+    "IN": "\U0001f1ee\U0001f1f3 India",
+    "BR": "\U0001f1e7\U0001f1f7 Brazil",
+    "IL": "\U0001f1ee\U0001f1f1 Israel",
+    "ES": "\U0001f1ea\U0001f1f8 Spain",
+    "PL": "\U0001f1f5\U0001f1f1 Poland",
+    "SE": "\U0001f1f8\U0001f1ea Sweden",
+    "CH": "\U0001f1e8\U0001f1ed Switzerland",
+    "IE": "\U0001f1ee\U0001f1ea Ireland",
+    "IT": "\U0001f1ee\U0001f1f9 Italy",
+    "AT": "\U0001f1e6\U0001f1f9 Austria",
+    "BE": "\U0001f1e7\U0001f1ea Belgium",
+    "NZ": "\U0001f1f3\U0001f1ff New Zealand",
+    "MX": "\U0001f1f2\U0001f1fd Mexico",
+    "ZA": "\U0001f1ff\U0001f1e6 South Africa",
+}
+
+
+@cached(ttl=300)
+def get_salary_by_country_and_role(role_fragment: str = "python") -> list[dict]:
+    """Median salary comparison across countries for a given role keyword."""
+    try:
+        with _conn() as conn:
+            rows = conn.execute(text("""
+                SELECT
+                    UPPER(c.country)                              AS country,
+                    COUNT(*)                                      AS jobs,
+                    ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (
+                        ORDER BY (j.salary_min + j.salary_max) / 2
+                    ))                                            AS median_sal,
+                    ROUND(MIN(j.salary_min))                      AS min_sal,
+                    ROUND(MAX(j.salary_max))                      AS max_sal
+                FROM jobs j
+                JOIN companies c ON j.company_id = c.id
+                WHERE j.salary_min > {SALARY_MIN_FLOOR}
+                  AND j.salary_max < {SALARY_MAX_CEILING}
+                  AND j.salary_min < j.salary_max
+                  AND LOWER(j.title) LIKE :role
+                  AND c.country IS NOT NULL
+                  AND LENGTH(c.country) = 2
+                GROUP BY c.country
+                HAVING COUNT(*) >= 3
+                ORDER BY median_sal DESC
+            """), {"role": f"%{role_fragment.lower()}%"}).fetchall()
+
+            return [
+                {
+                    "country":  r[0],
+                    "name":     _COUNTRY_NAMES.get(r[0], f"\U0001f30d {r[0]}"),
+                    "jobs":     int(r[1]),
+                    "median":   int(r[2] or 0),
+                    "median_k": int(r[2] or 0) // 1000,
+                    "min_k":    int(r[3] or 0) // 1000,
+                    "max_k":    int(r[4] or 0) // 1000,
+                }
+                for r in rows
+            ]
+    except Exception as e:
+        logger.warning("get_salary_by_country_and_role: %s", e)
+        return []
