@@ -79,7 +79,7 @@ def overview_metrics() -> dict:
             COUNT(DISTINCT UPPER(TRIM(c.country))) FILTER (
                 WHERE c.country IS NOT NULL
                   AND LENGTH(TRIM(c.country)) = 2
-                  AND TRIM(c.country) ~ '^[A-Za-z]{2}$'
+                  AND TRIM(c.country) ~ '^[A-Za-z]{{2}}$'
             )                                                    AS n_countries
         FROM jobs j
         JOIN companies c ON j.company_id = c.id
@@ -159,7 +159,7 @@ def top_companies(limit: int = 10) -> pd.DataFrame:
 
 @cached(ttl=300)
 def salary_by_title(min_postings: int = 2, limit: int = 15) -> pd.DataFrame:
-    sql = text("""
+    sql = text(f"""
         SELECT
             title,
             ROUND(AVG(COALESCE(salary_min, salary_max)))  AS avg_min,
@@ -184,7 +184,7 @@ def salary_by_title(min_postings: int = 2, limit: int = 15) -> pd.DataFrame:
 @cached(ttl=300)
 def salary_histogram() -> pd.DataFrame:
     """Midpoint salaries for histogram — shows distribution shape."""
-    sql = text("""
+    sql = text(f"""
         SELECT ROUND((salary_min + salary_max) / 2 / 10000.0) * 10000 AS bucket,
                COUNT(*) AS count
         FROM jobs
@@ -203,7 +203,7 @@ def salary_histogram() -> pd.DataFrame:
 def get_skill_salary_impact(limit=20):
     with get_session() as session:
         try:
-            result = session.execute(text("""
+            result = session.execute(text(f"""
                 SELECT s.name as skill,
                     COUNT(DISTINCT js.job_id) as job_count,
                     ROUND(AVG((j.salary_min + j.salary_max) / 2)) as avg_salary
@@ -269,7 +269,7 @@ def remote_breakdown() -> pd.DataFrame:
 @cached(ttl=300)
 def salary_by_category(min_postings: int = 2) -> pd.DataFrame:
     """Average salary per role_category — requires AI extraction to be run first."""
-    sql = text("""
+    sql = text(f"""
         SELECT
             role_category,
             ROUND(AVG(salary_min))                        AS avg_min,
@@ -655,7 +655,7 @@ def salary_analytics(
 @cached(ttl=300)
 def locations_heatmap(limit: int = 15) -> pd.DataFrame:
     """Job count, remote ratio, and avg salary by location — top N cities."""
-    sql = text("""
+    sql = text(f"""
         SELECT
             j.location,
             COUNT(*)                                                         AS job_count,
@@ -738,7 +738,7 @@ def job_by_id(job_id: int) -> dict | None:
 @cached(ttl=300)
 def hero_stats() -> dict:
     """Hero section stats — rewritten with CTEs to avoid repeated full-table subqueries."""
-    sql = text("""
+    sql = text(f"""
         WITH top_skill AS (
             SELECT s.name, COUNT(*) AS cnt
             FROM skills s
@@ -817,7 +817,7 @@ def get_salary_by_seniority() -> pd.DataFrame:
     Salary band: 5k–400k to exclude hourly rates and multi-million errors.
     Groups by LOWER(TRIM(seniority)) to prevent duplicate rows.
     """
-    sql = text("""
+    sql = text(f"""
         SELECT
             LOWER(TRIM(j.seniority))                                        AS seniority,
             COUNT(*)                                                        AS job_count,
@@ -1000,7 +1000,7 @@ def today_story() -> dict:
     with _conn() as conn:
         # Signal 1: skill commanding highest recent salaries
         try:
-            row = conn.execute(text("""
+            row = conn.execute(text(f"""
                 SELECT s.name, AVG(j.salary_max) AS avg_sal, COUNT(*) AS cnt
                 FROM   job_skills js
                 JOIN   skills s ON s.id = js.skill_id
@@ -1087,7 +1087,7 @@ def search_stats(term: str) -> dict:
         return {}
     with _conn() as conn:
         try:
-            row = conn.execute(text("""
+            row = conn.execute(text(f"""
                 SELECT
                     COUNT(*)                                                   AS cnt,
                     PERCENTILE_CONT(0.5) WITHIN GROUP (
@@ -1143,7 +1143,7 @@ def get_remote_breakdown() -> list:
 def get_top_companies(n: int = 15) -> list:
     """Top N companies by job count with average disclosed salary."""
     try:
-        sql = text("""
+        sql = text(f"""
             SELECT
                 c.name,
                 COUNT(j.id) AS job_count,
@@ -1171,7 +1171,7 @@ def get_top_companies(n: int = 15) -> list:
 def get_skill_salary_matrix(n: int = 20) -> list:
     """Skill × salary bubble data — demand (job count) vs average salary."""
     try:
-        sql = text("""
+        sql = text(f"""
             SELECT
                 s.name AS skill,
                 COUNT(DISTINCT js.job_id) AS job_count,
@@ -1238,7 +1238,7 @@ def get_skill_gap_for_role(
             total = len(job_ids)
 
             # Skills most needed in those jobs (with salary data)
-            needed = conn.execute(text("""
+            needed = conn.execute(text(f"""
                 SELECT s.name,
                        COUNT(DISTINCT js.job_id)     AS freq,
                        ROUND(AVG(
@@ -1336,7 +1336,7 @@ def get_ai_impact_by_role() -> list[dict]:
     """AI safety/risk score per role category based on real job description analysis."""
     try:
         with _conn() as conn:
-            rows = conn.execute(text("""
+            rows = conn.execute(text(f"""
                 SELECT
                     role_category,
                     COUNT(*)                                          AS total,
@@ -1434,7 +1434,7 @@ def get_salary_by_country_and_role(role_fragment: str = "python") -> list[dict]:
     """Median salary comparison across countries for a given role keyword."""
     try:
         with _conn() as conn:
-            rows = conn.execute(text("""
+            rows = conn.execute(text(f"""
                 SELECT
                     UPPER(c.country)                              AS country,
                     COUNT(*)                                      AS jobs,

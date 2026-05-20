@@ -189,7 +189,7 @@ with st.sidebar:
         '<div style="padding:20px 16px 16px;border-top:1px solid #E7E3DC;'
         'margin-top:auto;">'
         '<div style="font-family:\'DM Mono\',monospace;font-size:8px;color:#A8A29E;'
-        'letter-spacing:0.10em;text-transform:uppercase;">JobeAI v2 · 2026</div>'
+        'letter-spacing:0.10em;text-transform:uppercase;">JobeAI v3 · 2026</div>'
         '<div style="font-family:\'DM Mono\',monospace;font-size:8px;color:#D5CFC5;'
         'letter-spacing:0.08em;margin-top:4px;">The market truth. Free. Always.</div>'
         '</div>',
