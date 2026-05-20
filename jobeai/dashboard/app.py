@@ -4,7 +4,7 @@ JobeAI Dashboard — entry point.
 Sidebar navigation (9 pages) — see PAGES dict for canonical order.
 """
 
-# ── 1. Imports ────────────────────────────
+# ── 1. Module docstring / 2. Imports ────────────────────────────
 import os
 
 from dotenv import load_dotenv
@@ -14,6 +14,7 @@ load_dotenv()
 import streamlit as st
 
 from jobeai.dashboard.pages import (
+    ats_helper,
     browse_jobs,
     career_intelligence,
     companies,
@@ -26,16 +27,8 @@ from jobeai.dashboard.pages import (
 )
 from jobeai.dashboard.theme import GLOBAL_CSS
 
-# ── 2. Page config ───────────────────────
-st.set_page_config(
-    page_title="JobeAI — Job Market Intelligence",
-    page_icon="💼",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
-
-# ── 3. CSS injection ─────────────────────
-st.markdown(GLOBAL_CSS, unsafe_allow_html=True)
+# ── 3. GLOBAL_CSS ─────────────────────────
+# Imported from `jobeai.dashboard.theme` as single source of truth.
 
 # ── Session-state defaults ─────────────────
 if "saved_jobs" not in st.session_state:
@@ -43,12 +36,16 @@ if "saved_jobs" not in st.session_state:
 if "search_history" not in st.session_state:
     st.session_state["search_history"] = []
 
-# ── 5. Pages dict ─────────────────────────
+# ── 4. Page imports ───────────────────────
+# Imported above from `jobeai.dashboard.pages`.
+
+# ── 5. PAGES dict ─────────────────────────
 PAGES = {
     "📊  Market Pulse":        overview.render,
     "📡  Market Intelligence": market_intelligence.render,
     "💰  Salary Intel":        salary.render,
     "🏢  Company Intel":       companies.render,
+    "📋  Beat the ATS":        ats_helper.render,
     "🎯  Skill Gap Advisor":   skill_advisor.render,
     "🔍  Find My Jobs":        browse_jobs.render,
     "🎯  My Career Match":     career_intelligence.render,
@@ -56,13 +53,24 @@ PAGES = {
     "🏭  For Companies":       company_portal.render,
 }
 
-# ── 4. Pending navigation ─────────────────
+# ── 6. App config ─────────────────────────
+st.set_page_config(
+    page_title="JobeAI — Job Market Intelligence",
+    page_icon="💼",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# ── 7. CSS injection ──────────────────────
+st.markdown(GLOBAL_CSS, unsafe_allow_html=True)
+
+# ── 8. pending_nav application ────────────
 if "pending_nav" in st.session_state:
     pending = st.session_state.pop("pending_nav")
     if pending in PAGES:
         st.session_state["main_nav"] = pending
 
-# ── 6. Sidebar ────────────────────────────
+# ── 9. Sidebar ────────────────────────────
 with st.sidebar:
 
     st.markdown(
@@ -294,7 +302,7 @@ def _show_welcome() -> bool:
     return True
 
 
-# ── 7. Render selected page ───────────────
+# ── 10. Page routing ──────────────────────
 if _show_welcome():
     st.stop()
 

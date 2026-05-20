@@ -1471,3 +1471,88 @@ def get_salary_by_country_and_role(role_fragment: str = "python") -> list[dict]:
     except Exception as e:
         logger.warning("get_salary_by_country_and_role: %s", e)
         return []
+
+
+# ─── ATS Keyword Intelligence ────────────────────────────────────────────────
+
+@cached(ttl=300)
+def get_ats_keywords(role: str, limit: int = 30) -> dict:
+    """Most frequent skills/tools in job descriptions for a given role.
+
+    Returns dict with total_jobs, role, skills[], tools[], verbs[].
+    Each item has name, count, pct, priority (must_have / important / nice_to_have).
+    """
+    try:
+        with get_session() as s:
+            rows = s.execute(text("""
+                SELECT j.description, j.title, j.seniority
+                FROM jobs j
+                WHERE (LOWER(j.title) LIKE :role
+                       OR LOWER(j.role_category) LIKE :role)
+                  AND j.description IS NOT NULL
+                  AND LENGTH(j.description) > 100
+                LIMIT 500
+            """), {"role": f"%{role.lower()}%"}).fetchall()
+
+            if not rows:
+                return {"total_jobs": 0, "skills": [], "tools": [], "verbs": []}
+
+            skill_rows = s.execute(text("""
+                SELECT s.name, COUNT(DISTINCT js.job_id) AS freq
+                FROM skills s
+                JOIN job_skills js ON s.id = js.skill_id
+                JOIN jobs j ON j.id = js.job_id
+                WHERE LOWER(j.title) LIKE :role
+                   OR LOWER(j.role_category) LIKE :role
+                GROUP BY s.id, s.name
+                ORDER BY freq DESC
+                LIMIT :limit
+            """), {"role": f"%{role.lower()}%", "limit": limit}).fetchall()
+
+            total = len(rows)
+
+            _TOOLS = {
+                "docker", "kubernetes", "git", "jira", "confluence", "jenkins",
+                "github", "gitlab", "terraform", "ansible", "grafana",
+                "prometheus", "datadog", "aws", "gcp", "azure", "linux",
+                "bash", "figma", "notion", "slack", "tableau", "powerbi",
+                "airflow", "spark", "kafka",
+            }
+            _VERBS = {
+                "design", "build", "develop", "lead", "manage", "architect",
+                "optimize", "deploy", "implement", "collaborate", "mentor",
+                "drive", "own", "scale", "analyze", "monitor", "maintain",
+                "create", "deliver", "support",
+            }
+
+            skill_list, tool_list, verb_list = [], [], []
+            for r in skill_rows:
+                pct = round(r.freq / max(total, 1) * 100)
+                item = {
+                    "name": r.name,
+                    "count": r.freq,
+                    "pct": pct,
+                    "priority": (
+                        "must_have" if pct > 40
+                        else "important" if pct > 20
+                        else "nice_to_have"
+                    ),
+                }
+                name_lower = r.name.lower()
+                if name_lower in _VERBS:
+                    verb_list.append(item)
+                elif name_lower in _TOOLS:
+                    tool_list.append(item)
+                else:
+                    skill_list.append(item)
+
+            return {
+                "total_jobs": total,
+                "role": role,
+                "skills": skill_list[:20],
+                "tools": tool_list[:10],
+                "verbs": verb_list[:10],
+            }
+    except Exception as e:
+        logger.warning("get_ats_keywords: %s", e)
+        return {"total_jobs": 0, "skills": [], "tools": [], "verbs": []}

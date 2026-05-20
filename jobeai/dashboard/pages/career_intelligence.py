@@ -629,6 +629,9 @@ def _step2() -> None:
     # Fix stale reference — _step2 uses `seniority`, not `seniority_raw`
     seniority_raw = seniority
 
+    # ── Application strategy (Pain 4 — Application Fatigue) ───────────────────
+    _render_application_strategy(score, gaps, matched, role_label)
+
     # ── Salary expectation range ────────────────────────────────────────────────
     matched_sal_vals = [salary_map[s["name"]] for s in matched if s["name"] in salary_map]
     if matched_sal_vals and overall_avg > 0:
@@ -996,6 +999,25 @@ def _step3() -> None:
                     unsafe_allow_html=True,
                 )
 
+    # ── User feedback loop (product learning) ────────────────────────────────
+    st.markdown("<br>", unsafe_allow_html=True)
+    feedback = st.radio(
+        "**Was this analysis helpful?**",
+        ["Yes, very helpful", "Somewhat helpful", "Not helpful"],
+        horizontal=True,
+        key="career_feedback",
+    )
+    if feedback:
+        st.session_state["career_feedback"] = feedback
+        if feedback == "Not helpful":
+            reason = st.text_input(
+                "What was missing?",
+                placeholder="Tell us what would make this useful...",
+                key="feedback_reason",
+            )
+            if reason:
+                st.session_state["career_feedback_reason"] = reason
+
     # ── Reset ───────────────────────────────────────────────────────────────────
     st.markdown("<br>", unsafe_allow_html=True)
     col1, col2 = st.columns([1, 3])
@@ -1030,6 +1052,79 @@ def _render_ci() -> None:
         _step3()
     else:
         _step1()
+
+
+def _render_application_strategy(
+    match_score: int,
+    skill_gaps: list,
+    matched: list,
+    role: str,
+) -> None:
+    """Application strategy card based on match score — solves application fatigue."""
+    if match_score >= 75:
+        headline = "You are ready to apply now"
+        message = (
+            f"Your profile matches {match_score}% of requirements for {role} roles. "
+            "This is a strong position. Apply to the top 10 companies hiring right now."
+        )
+        action = "Browse matching jobs \u2192"
+        nav = "\U0001f50d  Find My Jobs"
+        color, bg, border_color = "#1D6B48", "#F0FDF4", "#BBF7D0"
+    elif match_score >= 50:
+        gap_names = [g["name"] for g in skill_gaps[:3]]
+        headline = "Learn 3 skills. Then apply."
+        message = (
+            f"You match {match_score}% right now. Closing these gaps puts you above 80%: "
+            f"{', '.join(gap_names)}. "
+            "These appear in the top job postings for your target role."
+        )
+        action = "See what to learn \u2192"
+        nav = "\U0001f3af  Skill Gap Advisor"
+        color, bg, border_color = "#B45309", "#FFFBEB", "#FDE68A"
+    else:
+        headline = "Build the foundation first"
+        message = (
+            f"You match {match_score}% currently. Focus on the top 5 must-have skills "
+            "before applying. This prevents application fatigue — apply less, get more responses."
+        )
+        action = "See ATS keywords \u2192"
+        nav = "\U0001f4cb  Beat the ATS"
+        color, bg, border_color = "#1E40AF", "#EFF6FF", "#BFDBFE"
+
+    st.markdown(f"""
+<div style="
+    background:{bg};
+    border:1px solid {border_color};
+    border-left:4px solid {color};
+    border-radius:10px;
+    padding:20px 24px;
+    margin:24px 0;">
+  <div style="
+      font-family:'DM Mono',monospace;
+      font-size:9px;font-weight:700;
+      letter-spacing:0.14em;
+      text-transform:uppercase;
+      color:{color};margin-bottom:10px;">
+    \u2726 Your application strategy
+  </div>
+  <div style="
+      font-family:'Playfair Display',Georgia,serif;
+      font-size:18px;font-weight:700;
+      color:#1C1917;margin-bottom:8px;">
+    {headline}
+  </div>
+  <div style="
+      font-family:Outfit,sans-serif;
+      font-size:13px;color:#57534E;
+      line-height:1.7;margin-bottom:16px;">
+    {message}
+  </div>
+</div>
+    """, unsafe_allow_html=True)
+
+    if st.button(action, key="strategy_cta", use_container_width=False):
+        st.session_state["pending_nav"] = nav
+        st.rerun()
 
 
 def render() -> None:

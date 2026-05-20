@@ -133,7 +133,7 @@ def _salary_by_seniority_ov():
 # ── Actionable insight cards ────────────────────────────────────────────────────
 
 def _render_insight_cards(m: dict) -> None:
-    """4 story-driven insight cards that lead with WHY, not WHAT."""
+    """4 pain-point cards — each speaks to a real job seeker fear."""
     import pandas as pd
 
     # ── Pull live data for dynamic headlines ──────────────────────────────
@@ -145,74 +145,58 @@ def _render_insight_cards(m: dict) -> None:
         j_med_k = int(float(j_row["median_sal"].iloc[0])) // 1000 if not j_row.empty else 0
         s_med_k = int(float(s_row["median_sal"].iloc[0])) // 1000 if not s_row.empty else 0
 
-    remote_data = _remote_breakdown()
-    remote_pct = remote_total = 0
-    if remote_data:
-        remote_total = sum(int(r.get("count", 0)) for r in remote_data)
-        for r in remote_data:
-            if str(r.get("remote_type", "")).lower() == "remote" and remote_total > 0:
-                remote_pct = round(int(r.get("count", 0)) / remote_total * 100)
-
     top_skill = str(m.get("top_skill", "Python"))
     skill_pct = int(m.get("top_skill_pct", 71))
-    total_jobs = int(m.get("total_jobs", 0))
-
-    # ── Top hiring company ────────────────────────────────────────────────
-    try:
-        cos_df = _companies()
-        top_co_name = str(cos_df.iloc[0]["name"]) if not cos_df.empty else "—"
-        top_co_count = int(cos_df.iloc[0]["job_count"]) if not cos_df.empty else 0
-    except Exception:
-        top_co_name = "—"
-        top_co_count = 0
 
     # ── Salary headline ──────────────────────────────────────────────────
     if j_med_k and s_med_k and j_med_k > 0:
         mult = round(s_med_k / j_med_k, 1)
-        sal_headline = f"Senior earns {mult}× more than Junior"
-        sal_proof = f"${j_med_k}k vs ${s_med_k}k median salary"
+        sal_headline = f"Senior earns {mult}\u00d7 more"
+        sal_proof = (
+            f"${j_med_k}k vs ${s_med_k}k median. "
+            "Know your number before you negotiate."
+        )
     else:
-        sal_headline = "Seniority is the biggest salary lever"
-        sal_proof = "Senior engineers earn multiples of junior pay"
-
-    # ── Remote headline ──────────────────────────────────────────────────
-    if remote_pct > 0:
-        ratio = f"1 in {round(100 / remote_pct)}" if remote_pct > 0 else "1 in 4"
-        rem_headline = f"{ratio} tech jobs is fully remote"
-        rem_proof = f"Based on {remote_total:,} jobs with work-type data"
-    else:
-        rem_headline = "1 in 4 tech jobs is fully remote"
-        rem_proof = "Based on jobs with work-type data"
+        sal_headline = "Know your real salary"
+        sal_proof = "Real salary data before you apply. No more surprises."
 
     cards = [
         {
-            "icon": "💰", "color": "#1D6B48",
+            "icon": "\U0001f916", "color": "#C8102E",
+            "headline": f"{skill_pct}% of jobs need {top_skill}",
+            "proof": (
+                "ATS systems filter for it. "
+                "Do you have it on your resume?"
+            ),
+            "cta": "See all ATS keywords \u2192",
+            "nav": "\U0001f4cb  Beat the ATS",
+        },
+        {
+            "icon": "\U0001f4b0", "color": "#1D6B48",
             "headline": sal_headline,
             "proof": sal_proof,
-            "cta": "See salary breakdown →",
-            "nav": "💰  Salary Intel",
+            "cta": "See salary breakdown \u2192",
+            "nav": "\U0001f4b0  Salary Intel",
         },
         {
-            "icon": "🔥", "color": "#1E40AF",
-            "headline": f"{top_skill} is in {skill_pct}% of tech jobs",
-            "proof": "No other skill comes close",
-            "cta": "See all skills →",
-            "nav": "📡  Market Intelligence",
+            "icon": "\U0001f3af", "color": "#1E40AF",
+            "headline": "Apply to 10 not 200",
+            "proof": (
+                "Upload your CV. See exactly which "
+                "jobs match your skills right now."
+            ),
+            "cta": "Find my matches \u2192",
+            "nav": "\U0001f3af  My Career Match",
         },
         {
-            "icon": "🌍", "color": "#C8102E",
-            "headline": rem_headline,
-            "proof": rem_proof,
-            "cta": "Browse remote jobs →",
-            "nav": "🔍  Find My Jobs",
-        },
-        {
-            "icon": "🏢", "color": "#B45309",
-            "headline": f"{top_co_name} is hiring {top_co_count:,} people"
-                        if top_co_count else f"{top_co_name} is hiring the most",
-            "proof": "Top hiring company right now",
-            "cta": "See all companies →",
-            "nav": "🏢  Company Intel",
+            "icon": "\U0001f4c8", "color": "#B45309",
+            "headline": "Missing 1 skill costs you $40k",
+            "proof": (
+                "See the exact gap between your "
+                "skills and your target role."
+            ),
+            "cta": "Find my skill gaps \u2192",
+            "nav": "\U0001f3af  Skill Gap Advisor",
         },
     ]
 
@@ -221,10 +205,10 @@ def _render_insight_cards(m: dict) -> None:
         with col:
             st.markdown(f"""
 <div style="
-    background:#fff;
+    background:#FFFFFF;
     border:1px solid #E7E3DC;
     border-top:3px solid {card['color']};
-    border-radius:12px;
+    border-radius:10px;
     padding:18px 20px;
     height:100%;
     box-shadow:0 1px 3px rgba(0,0,0,0.05);">
@@ -259,7 +243,7 @@ def _render_insight_cards(m: dict) -> None:
 
             if st.button(
                 card["cta"],
-                key=f"story_{card['color']}",
+                key=f"pain_{card['nav'][:6]}",
                 use_container_width=True,
                 type="secondary",
             ):
@@ -350,9 +334,11 @@ def _render_hero(m: dict) -> None:
       <div class="ov-count" id="ov-n">{total:,}</div>
       <div class="ov-tagline">
         <span class="ov-tag-dot"></span>
-        <span>AI-analyzed</span>
+        <span>Beat the ATS</span>
         <span class="ov-tag-sep">&middot;</span>
-        <span>Updated today</span>
+        <span>Know your real salary</span>
+        <span class="ov-tag-sep">&middot;</span>
+        <span>Apply to the right jobs</span>
         <span class="ov-tag-sep">&middot;</span>
         <span>Free forever</span>
       </div>
